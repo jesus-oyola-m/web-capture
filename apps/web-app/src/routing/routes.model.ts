@@ -3,6 +3,7 @@ import { getEnv } from '@/services/others'
 
 export const frontRoutes = {
   home: '/',
+  watchLive: '/watch/:roomId',
   signIn: '/sign-in',
   signUp: '/sign-up',
   emailVerification: {

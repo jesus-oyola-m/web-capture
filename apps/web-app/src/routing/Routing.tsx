@@ -4,10 +4,13 @@ import HomePage from '@/pages/Home/Home'
 import RootPage from '@/pages/Root/Root'
 import SignInPage from '@/pages/SignIn/SignIn'
 import SignUpPage from '@/pages/SignUp/signUp'
+import { Suspense, lazy } from 'react'
 import { RouterProvider, createBrowserRouter } from 'react-router-dom'
 import { AuthGuard } from './guards'
 
 setUpAxiosConfig()
+
+const WatchLivePage = lazy(async () => import('@/pages/WatchLive/WatchLive'))
 
 const router = createBrowserRouter([
   {
@@ -16,6 +19,14 @@ const router = createBrowserRouter([
       {
         path: '/',
         element: <HomePage />
+      },
+      {
+        path: 'watch/:roomId',
+        element: (
+          <Suspense fallback={<div className='min-h-[100dvh] bg-black' />}>
+            <WatchLivePage />
+          </Suspense>
+        )
       },
       {
         element: <AuthGuard />,

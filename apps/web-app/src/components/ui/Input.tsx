@@ -11,11 +11,11 @@ export const Input = forwardRef<HTMLInputElement, InputProps>(
         autoComplete='off'
         className={
           [
-            'flex items-center gap-2 border border-neutral-800 bg-neutral-900 [transition-duration:0.1s] relative p-2 py-1 outline-none',
-            readOnly ? '' : 'focus-within:bg-neutral-800 focus-within:border-neutral-700 hover:bg-neutral-800 hover:border-neutral-700 hover:drop-shadow-sm',
+            'w-full min-w-0 rounded-md border border-neutral-800 bg-neutral-900 [transition-duration:0.1s] relative px-3 py-1.5 text-xs text-white placeholder:text-neutral-500 outline-none',
+            readOnly ? '' : 'focus:bg-neutral-800 focus:border-neutral-600 hover:bg-neutral-800/80 hover:border-neutral-700 hover:drop-shadow-sm',
             className,
-            size2 === 'sm' ? 'h-[1.5625rem]' : '',
-            size2 === 'base' ? 'h-[2rem]' : '',
+            size2 === 'sm' ? 'h-[1.75rem]' : '',
+            size2 === 'base' ? 'h-[2.25rem]' : '',
             size2 === 'lg' ? 'h-[2.5rem]' : ''
           ].join(' ')
         }

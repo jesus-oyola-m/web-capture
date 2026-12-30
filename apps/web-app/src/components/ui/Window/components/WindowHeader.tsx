@@ -34,7 +34,7 @@ export const WindowHeader: React.FC<WindowHeaderProps> = ({ icon, rightNode, win
           readOnly={readonlyTitle}
           className={
             [
-              'w-full border-none px-1', readonlyTitle ? 'cursor-move' : ''
+              'w-full border-none bg-transparent !px-1.5 !py-0.5 text-sm font-semibold', readonlyTitle ? 'cursor-move' : ''
             ].join(' ')
           }
           defaultValue={windowData.name}

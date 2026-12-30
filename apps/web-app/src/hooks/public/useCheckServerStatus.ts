@@ -1,13 +1,19 @@
+import { backRoutes } from '@/routing'
 import { checkServerStatusService } from '@/services/others'
 import { toast } from '@/utils/others'
 import { useEffect } from 'react'
 
 export const useCheckServerStatus = () => {
   useEffect(() => {
+    // Only check backend status when an explicit backend host is configured
+    if (backRoutes.home == null || backRoutes.home === '' || backRoutes.home === 'undefined') {
+      return
+    }
+
     toast.async(
       'The server is online',
-      'The server is setting up',
-      'The server is offline, but don\'t worry, normal actions like recording does not need the server <3. The server is only used for auth and mp4/mp3 processing.',
+      'Checking backend server...',
+      'Backend server is offline. Recording, MP4/MP3 export, and Live WebRTC sharing still work 100% locally in your browser.',
       checkServerStatusService
     )
   }, [])

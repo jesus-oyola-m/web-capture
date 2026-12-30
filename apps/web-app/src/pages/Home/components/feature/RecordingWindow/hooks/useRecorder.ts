@@ -8,6 +8,7 @@ import { type RecordingStatus } from '../models/recorder.model'
 export const useRecorder = (recordingType: RecordingType) => {
   const [recordingStatus, setRecordingStatus] = useState<RecordingStatus>('off')
   const mediaRecorder = useRef<CustomMediaRecorder>()
+  const isStoppingRef = useRef(false)
   const [error, setError] = useState<string>()
   const videoSourceRef = useRef<HTMLVideoElement>()
   const [addWindow] = useWindowSystemStore((state) => [state.addWindow])
@@ -61,10 +62,11 @@ export const useRecorder = (recordingType: RecordingType) => {
       setError('Something went wrong: toggle recording status')
       return
     }
-    const streamObject = await mediaRecorder.current?.startStreaming()
+    isStoppingRef.current = false
+    const streamObject = await mediaRecorder.current.startStreaming()
     await mediaRecorder.current.startRecording()
 
-    // In case that the user stop the recording from the default browser bar provided by the browser, this will work.
+    // In case that the user stops sharing from the native browser bar
     void mediaRecorder.current.onStopStreaming(cachedOnStopStreaming)
 
     if (videoSourceRef.current != null && streamObject != null) {
@@ -73,28 +75,40 @@ export const useRecorder = (recordingType: RecordingType) => {
   }
 
   const stopRecording = async () => {
-    if (mediaRecorder.current == null) {
-      setError('Something went wrong: toggle recording status')
+    if (mediaRecorder.current == null || isStoppingRef.current) {
       return
     }
 
-    void mediaRecorder.current?.removeOnStopStreaming(cachedOnStopStreaming)
+    isStoppingRef.current = true
 
-    await mediaRecorder.current.stopRecording()
-    await mediaRecorder.current.stopStreaming()
+    try {
+      void mediaRecorder.current.removeOnStopStreaming(cachedOnStopStreaming)
 
-    const streamBlob = await getVideoAndAudioBlob()
+      await mediaRecorder.current.stopRecording()
+      await mediaRecorder.current.stopStreaming()
 
-    if (streamBlob == null || streamBlob.size === 0) {
-      setError('Something went wrong: video blob is empty')
-      return
-    }
+      const streamBlob = await getVideoAndAudioBlob()
+      const recordingMeta = mediaRecorder.current.getRecordingMetadata()
 
-    // Opens a new window to watch the video recorded
-    addWindow({ name: 'Watch recording', type: CWindowType.watchRecord, videoAndAudioBlob: streamBlob, id: crypto.randomUUID() })
+      if (streamBlob == null || streamBlob.size === 0) {
+        setError('Something went wrong: video blob is empty')
+        return
+      }
 
-    if (videoSourceRef.current != null) {
-      videoSourceRef.current.srcObject = null
+      // Opens a new window to watch the video recorded
+      addWindow({
+        name: 'Watch recording',
+        type: CWindowType.watchRecord,
+        videoAndAudioBlob: streamBlob,
+        recordingMeta,
+        id: crypto.randomUUID()
+      })
+
+      if (videoSourceRef.current != null) {
+        videoSourceRef.current.srcObject = null
+      }
+    } finally {
+      isStoppingRef.current = false
     }
   }
 

@@ -1,30 +1,49 @@
 import { type DownloadRecordingWindowData } from '@/models'
 import { useWindowSystemStore } from '@/services/store/zustand'
-import { UtilDownloadRecording } from '@/utils/others'
+import { toast, UtilDownloadRecording, type ExportFormat } from '@/utils/others'
 import { useState } from 'react'
 
 interface DownloadRecordingParams {
   windowData: DownloadRecordingWindowData
 }
-export const useDownloadRecording = ({ windowData: { videoAndAudioBlob } }: DownloadRecordingParams) => {
+
+export const useDownloadRecording = ({ windowData: { videoAndAudioBlob, recordingMeta } }: DownloadRecordingParams) => {
   const [setError] = useWindowSystemStore(state => [state.setError])
   const [loading, setLoading] = useState(false)
+  const [progress, setProgress] = useState(0)
 
-  const downloadRecording = async (recordingTitle: string, format: 'mp4' | 'mp3' | 'webm') => {
-    if (videoAndAudioBlob == null) return
+  const downloadRecording = async (recordingTitle: string, format: ExportFormat) => {
+    if (videoAndAudioBlob == null || loading) return
 
     setLoading(true)
+    setProgress(0)
 
-    const utilDownloadRecording = new UtilDownloadRecording()
+    try {
+      const utilDownloadRecording = new UtilDownloadRecording()
+      const result = await utilDownloadRecording.downloadRecording(
+        recordingTitle,
+        videoAndAudioBlob,
+        format,
+        {
+          recordingMeta,
+          onProgress: (p) => { setProgress(Math.round(p * 100)) }
+        }
+      )
 
-    if (format === 'webm') {
-      utilDownloadRecording.downloadByWebTechs(recordingTitle, videoAndAudioBlob, format)
-    } else if (format === 'mp3' || format === 'mp4') {
-      /* await utilDownloadRecording.downloadByMpTech(recordingTitle, videoAndAudioBlob, format) */
-      setError('We will add support for mp4 and mp3 soon')
+      toast.message(
+        result.wasInstant
+          ? `Downloaded ${result.extension.toUpperCase()} instantly (WhatsApp ready)`
+          : `Converted & downloaded ${result.extension.toUpperCase()}`,
+        'success'
+      )
+    } catch (error) {
+      const message = error instanceof Error ? error.message : 'Failed to export recording'
+      setError(message)
+    } finally {
+      setLoading(false)
+      setProgress(0)
     }
-
-    setLoading(false)
   }
-  return { loading, downloadRecording }
+
+  return { loading, progress, downloadRecording }
 }

@@ -20,8 +20,8 @@ export const WatchRecordingWindow: React.FC<WatchRecordingWindowProps> = ({ wind
       rndconfig={{
         enableResizing: true,
         default: {
-          x: 0,
-          y: 0,
+          x: 24,
+          y: 72,
           width: 640,
           height: 360
         },
@@ -34,9 +34,12 @@ export const WatchRecordingWindow: React.FC<WatchRecordingWindowProps> = ({ wind
         icon={<IconVideoCam className="text-red-400 text-base" />}
         {...{ windowData }}
         rightNode={
-          <div
-            className='flex items-center gap-1'
-          >
+          <div className='flex items-center gap-1.5'>
+            {windowData.recordingMeta?.isWhatsAppReady === true && (
+              <span className='hidden sm:inline-flex items-center rounded bg-emerald-500/15 border border-emerald-500/35 px-1.5 py-0.5 text-[0.65rem] text-emerald-300'>
+                MP4
+              </span>
+            )}
             {
               windowData.videoAndAudioBlob != null && (
                 <Button

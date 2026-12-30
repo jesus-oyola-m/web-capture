@@ -1,4 +1,8 @@
-/* import { UtilFfmpeg } from '@/utils/others' */
+import {
+  convertRecordingBlob,
+  type ExportFormat,
+  type RecordingMetadata
+} from './media-export.util'
 
 interface DownloadRecordingParams {
   blob: Blob
@@ -6,14 +10,28 @@ interface DownloadRecordingParams {
   format: 'mp4' | 'mp3' | 'webm'
 }
 
-
 export class UtilDownloadRecording {
-  /* public async downloadByMpTech (recordingTitle: string, recordingBlob: Blob, toFormat: 'mp4' | 'mp3') {
-    const ffmpegInstance = new UtilFfmpeg()
-    await ffmpegInstance.loadFfmpeg()
-    const blob = await ffmpegInstance.transcode(recordingBlob, toFormat)
-    this.download({ blob, title: recordingTitle, format: toFormat })
-  } */
+  public async downloadRecording (
+    recordingTitle: string,
+    recordingBlob: Blob,
+    targetFormat: ExportFormat,
+    options?: {
+      recordingMeta?: RecordingMetadata
+      onProgress?: (progress: number) => void
+    }
+  ) {
+    const result = await convertRecordingBlob(recordingBlob, targetFormat, options)
+    const cleanTitle = recordingTitle.trim() !== '' ? recordingTitle.trim() : 'web-capture'
+    const suffix = targetFormat === 'mp4-whatsapp' ? '-whatsapp' : ''
+
+    this.download({
+      blob: result.blob,
+      title: `${cleanTitle}${suffix}`,
+      format: result.extension
+    })
+
+    return result
+  }
 
   public downloadByWebTechs (recordingTitle: string, recordingBlob: Blob, toFormat: 'webm') {
     this.download({ blob: recordingBlob, title: recordingTitle, format: toFormat })
@@ -27,6 +45,9 @@ export class UtilDownloadRecording {
     anchorElement.download = `${title}.${format}`
     anchorElement.click()
 
-    URL.revokeObjectURL(recordingURL)
+    // Small delay before revoking ensures all browsers finish initiating the download
+    setTimeout(() => {
+      URL.revokeObjectURL(recordingURL)
+    }, 1000)
   }
 }

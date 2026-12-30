@@ -5,6 +5,6 @@ export const appConfig = {
     user: 'user-data'
   },
   links: {
-    github: 'https://github.com/Jes015/Web-Capture'
+    github: 'https://github.com/jesus-oyola-m/web-capture'
   }
 }

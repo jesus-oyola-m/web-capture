@@ -16,28 +16,31 @@ export const AddWindowsDropdownMenu = () => {
     addWindow({ id: crypto.randomUUID(), name: 'Webcam recording', type: CWindowType.record, recordingCoreType: 'web-cam' })
   }
 
+  const handleOnClickToAddLiveCinemaWindow = () => {
+    addWindow({ id: crypto.randomUUID(), name: 'Pantalla en Vivo (WebRTC)', type: CWindowType.liveStream })
+  }
+
   const handleOnClickToSignOut = () => {
     signOut()
   }
 
   return (
         <div
-            className='fixed flex flex-row-reverse top-4 right-4 border rounded-xl bg-neutral-800 border-neutral-700 overflow-hidden drop-shadow-md'
+            className='fixed flex flex-row-reverse items-center top-4 right-4 max-w-[calc(100vw-2rem)] border rounded-xl bg-neutral-800/95 border-neutral-700 overflow-hidden drop-shadow-md z-40 whitespace-nowrap'
         >
             {
                 user.roles[0] === 'default'
-                  ? <div className='flex items-center gap-1 border-l border-neutral-700 text-xs p-2'>
+                  ? <div className='flex items-center gap-1.5 border-l border-neutral-700 text-xs px-3 py-2'>
                         <Anchor href={frontRoutes.signUp}>Sign up</Anchor>
-                        <span>or</span>
+                        <span className='text-neutral-400'>or</span>
                         <Anchor href={frontRoutes.signIn}>Sign in</Anchor>
                     </div>
                   : <DropdownMenu
-                        triggerClassName='hover:!bg-neutral-700 overflow-hidden !p-2 rounded-none flex gap-1 items-center text-xs border-l border-r-0 border-y-0 p-2 !border-neutral-700 hover:bg-neutral-700 overflow-hidden relative transition-colors'
+                        triggerClassName='hover:!bg-neutral-700 overflow-hidden !px-3 !py-2 rounded-none flex gap-1.5 items-center text-xs border-l border-r-0 border-y-0 !border-neutral-700 relative transition-colors'
                         triggerContent={
                             <>
                                 <span className='font-semibold'>{user.username}</span>
-                                <img className='rounded-full w-7 aspect-square' src='https://avatar.vercel.sh/jes015' />
-                                <img className='absolute right-2 blur-sm rounded-full w-7 aspect-square z-[-20]' src='https://avatar.vercel.sh/jes015' />
+                                <img className='rounded-full w-6 aspect-square' src={`https://avatar.vercel.sh/${encodeURIComponent(user.username)}`} alt='' />
                             </>
                         }
                     >
@@ -50,16 +53,21 @@ export const AddWindowsDropdownMenu = () => {
             }
             <DropdownMenu
                 id='addWindows'
-                triggerClassName='border-none border-neutral-700 hover:!bg-neutral-700 overflow-hidden !p-2 rounded-none'
+                triggerClassName='border-none border-neutral-700 hover:!bg-neutral-700 overflow-hidden !px-3 !py-2 rounded-none'
                 triggerContent={
-                    <span className='size-6 rounded text-sm'>Windows</span>
+                    <span className='text-xs font-medium'>Windows</span>
                 }
             >
                 <DropdownMenu.Content contentStyles='main-menu'>
                     <DropdownMenu.Item
                         onClick={handleOnClickToAddScreenRecordingWindow}
                     >
-                        Screen | Tab | Window
+                        Screen | Tab | Window (MP4)
+                    </DropdownMenu.Item>
+                    <DropdownMenu.Item
+                        onClick={handleOnClickToAddLiveCinemaWindow}
+                    >
+                        Live Screen Share (WebRTC)
                     </DropdownMenu.Item>
                     <DropdownMenu.Item
                         onClick={handleOnClickToAddWebcamRecordingWindow}

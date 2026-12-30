@@ -29,9 +29,9 @@ export const RecordingWindowWrap: React.FC<RecordingWindowWrapProps> = ({
         lockAspectRatio: false,
         default: {
           height: 123,
-          width: 210,
-          x: 0,
-          y: 0
+          width: 220,
+          x: 24,
+          y: 72
         }
       }}
       {...{ windowData }}
