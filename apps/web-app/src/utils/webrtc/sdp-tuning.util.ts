@@ -2,23 +2,23 @@ import { getEnv } from '@/services/others'
 
 export type StreamQualityPresetId =
   | 'cinema-1080p30'
+  | 'smooth-720p60'
   | 'ultra-1080p60'
-  | 'balanced-1080p30'
   | 'smooth-720p30'
 
-export type PreferredVideoCodec = 'auto' | 'vp9' | 'h264' | 'av1'
+export type PreferredVideoCodec = 'auto' | 'h264' | 'vp9' | 'av1'
 
 export interface StreamQualityPreset {
   id: StreamQualityPresetId
   label: string
   shortLabel: string
   description: string
+  targetHeight: number
   maxBitrate: number
   startBitrateKbps: number
   minBitrateKbps: number
   maxBitrateKbps: number
   maxFramerate: number
-  scaleResolutionDownBy: number
   degradationPreference: RTCDegradationPreference
   audioBitrate: number
 }
@@ -26,59 +26,59 @@ export interface StreamQualityPreset {
 export const STREAM_QUALITY_PRESETS: Record<StreamQualityPresetId, StreamQualityPreset> = {
   'cinema-1080p30': {
     id: 'cinema-1080p30',
-    label: 'HD 1080p · 30fps (Recomendado video)',
+    label: 'HD 1080p · 30fps (Nítido y fluido)',
     shortLabel: 'HD 1080p30',
-    description: 'Máxima nitidez para video a 24/30fps sin pixelar escenas oscuras (hasta 10 Mbps)',
+    description: '1080p real y fluido a 30fps (hasta 10 Mbps, ideal para laptop/TV)',
+    targetHeight: 1080,
     maxBitrate: 10_000_000,
-    startBitrateKbps: 4500,
-    minBitrateKbps: 2000,
+    startBitrateKbps: 5000,
+    minBitrateKbps: 2500,
     maxBitrateKbps: 12_000,
     maxFramerate: 30,
-    scaleResolutionDownBy: 1,
-    degradationPreference: 'maintain-resolution',
+    degradationPreference: 'balanced',
+    audioBitrate: 256_000
+  },
+  'smooth-720p60': {
+    id: 'smooth-720p60',
+    label: '720p · 60fps (Ultra fluido · Celular)',
+    shortLabel: '720p 60fps',
+    description: 'Súper fluido a 60fps y súper nítido en celular (hasta 7.5 Mbps, cero lag)',
+    targetHeight: 720,
+    maxBitrate: 7_500_000,
+    startBitrateKbps: 4000,
+    minBitrateKbps: 2000,
+    maxBitrateKbps: 8500,
+    maxFramerate: 60,
+    degradationPreference: 'maintain-framerate',
     audioBitrate: 256_000
   },
   'ultra-1080p60': {
     id: 'ultra-1080p60',
     label: 'Ultra 1080p · 60fps (15 Mbps)',
     shortLabel: 'Ultra 1080p60',
-    description: 'Ideal para 60fps, demos fluidas o gaming con buena conexión de subida',
+    description: 'Máxima resolución y 60fps si ambos tienen buena conexión y PC rápida',
+    targetHeight: 1080,
     maxBitrate: 15_000_000,
-    startBitrateKbps: 6000,
-    minBitrateKbps: 3000,
+    startBitrateKbps: 7000,
+    minBitrateKbps: 3500,
     maxBitrateKbps: 18_000,
     maxFramerate: 60,
-    scaleResolutionDownBy: 1,
-    degradationPreference: 'maintain-resolution',
-    audioBitrate: 256_000
-  },
-  'balanced-1080p30': {
-    id: 'balanced-1080p30',
-    label: 'Balanceado 1080p · 30fps (5.5 Mbps)',
-    shortLabel: 'Balanceado HD',
-    description: 'Buen equilibrio si la conexión internacional tiene picos de tráfico',
-    maxBitrate: 5_500_000,
-    startBitrateKbps: 2500,
-    minBitrateKbps: 1200,
-    maxBitrateKbps: 6500,
-    maxFramerate: 30,
-    scaleResolutionDownBy: 1,
     degradationPreference: 'balanced',
-    audioBitrate: 192_000
+    audioBitrate: 256_000
   },
   'smooth-720p30': {
     id: 'smooth-720p30',
-    label: 'Fluido 720p · 30fps (3.5 Mbps)',
-    shortLabel: 'Fluido 720p',
-    description: 'Cero pixelación incluso con internet limitado o Wi-Fi débil',
-    maxBitrate: 3_500_000,
-    startBitrateKbps: 1800,
-    minBitrateKbps: 900,
-    maxBitrateKbps: 4000,
+    label: '720p · 30fps (Estable / Datos)',
+    shortLabel: '720p 30fps',
+    description: 'Fluido y limpio incluso en Wi-Fi débil o datos móviles (4.5 Mbps)',
+    targetHeight: 720,
+    maxBitrate: 4_500_000,
+    startBitrateKbps: 2500,
+    minBitrateKbps: 1500,
+    maxBitrateKbps: 5000,
     maxFramerate: 30,
-    scaleResolutionDownBy: 1.5,
     degradationPreference: 'maintain-framerate',
-    audioBitrate: 160_000
+    audioBitrate: 192_000
   }
 }
 
@@ -162,11 +162,13 @@ export const applyCodecPreferences = (
     return
   }
 
+  // Default 'auto' prioritizes H.264 first because hardware encode/decode is universal
+  // across desktop & mobile and avoids 15fps software-VP9 CPU bottlenecks on Linux.
   const orderMap: Record<PreferredVideoCodec, string[]> = {
-    auto: ['video/vp9', 'video/h264', 'video/av1', 'video/vp8'],
-    vp9: ['video/vp9', 'video/h264', 'video/av1', 'video/vp8'],
+    auto: ['video/h264', 'video/vp9', 'video/av1', 'video/vp8'],
     h264: ['video/h264', 'video/vp9', 'video/av1', 'video/vp8'],
-    av1: ['video/av1', 'video/vp9', 'video/h264', 'video/vp8']
+    vp9: ['video/vp9', 'video/h264', 'video/av1', 'video/vp8'],
+    av1: ['video/av1', 'video/h264', 'video/vp9', 'video/vp8']
   }
 
   const priorityList = orderMap[preferred]
@@ -225,11 +227,11 @@ const upsertFmtpParams = (existingLine: string, params: Record<string, string>):
 }
 
 /**
- * Tunes WebRTC SDP for cinema-grade movie watching:
+ * Tunes WebRTC SDP for high-clarity smooth streaming:
  * 1. Forces true Stereo Hi-Fi Opus (256 kbps, stereo=1, sprop-stereo=1, FEC ON, DTX OFF)
- *    instead of WebRTC's tinny mono 32 kbps speech default.
+ *    instead of WebRTC's mono 32 kbps speech default.
  * 2. Sets video bandwidth hints (b=AS, b=TIAS, x-google-start/min/max-bitrate) so
- *    Chrome ramps straight up to crisp 1080p in ~1-2 seconds instead of staying pixelated.
+ *    Chrome ramps straight up to crisp HD in ~1-2 seconds instead of staying pixelated.
  */
 export const tuneSdpForCinema = (sdp: string, preset: StreamQualityPreset): string => {
   const lines = sdp.split('\r\n')
@@ -289,7 +291,7 @@ export const tuneSdpForCinema = (sdp: string, preset: StreamQualityPreset): stri
       continue
     }
 
-    // Tune Opus a=fmtp line for stereo Hi-Fi movie audio
+    // Tune Opus a=fmtp line for stereo Hi-Fi audio
     if (currentSection === 'audio' && line.startsWith('a=fmtp:')) {
       const ptMatch = /^a=fmtp:(\d+)\s/.exec(line)
       if (ptMatch != null && opusPayloads.has(ptMatch[1])) {
@@ -359,10 +361,20 @@ export const tuneSdpForCinema = (sdp: string, preset: StreamQualityPreset): stri
   return output.join('\r\n')
 }
 
+export const computeScaleFactor = (sourceHeight: number | undefined, targetHeight: number): number => {
+  if (sourceHeight == null || sourceHeight <= targetHeight * 1.05) {
+    return 1
+  }
+  return Number((sourceHeight / targetHeight).toFixed(3))
+}
+
 export const applySenderEncodingPreset = async (
   sender: RTCRtpSender,
   preset: StreamQualityPreset
 ): Promise<void> => {
+  const sourceHeight = sender.track?.getSettings().height
+  const scaleDownBy = computeScaleFactor(sourceHeight, preset.targetHeight)
+
   try {
     const params = sender.getParameters()
     if (params.encodings == null || params.encodings.length === 0) {
@@ -372,14 +384,13 @@ export const applySenderEncodingPreset = async (
     const encoding = params.encodings[0]
     encoding.maxBitrate = preset.maxBitrate
     encoding.maxFramerate = preset.maxFramerate
-    encoding.scaleResolutionDownBy = preset.scaleResolutionDownBy
+    encoding.scaleResolutionDownBy = scaleDownBy
     encoding.priority = 'high'
     encoding.networkPriority = 'high'
     params.degradationPreference = preset.degradationPreference
 
     await sender.setParameters(params)
   } catch {
-    // Some browsers reject optional fields like degradationPreference; apply core bitrate fallback
     try {
       const params = sender.getParameters()
       if (params.encodings == null || params.encodings.length === 0) {
@@ -387,6 +398,7 @@ export const applySenderEncodingPreset = async (
       }
       params.encodings[0].maxBitrate = preset.maxBitrate
       params.encodings[0].maxFramerate = preset.maxFramerate
+      params.encodings[0].scaleResolutionDownBy = scaleDownBy
       await sender.setParameters(params)
     } catch {
       // Ignore if track ended

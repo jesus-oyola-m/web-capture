@@ -31,13 +31,12 @@ interface LiveStreamWindowProps {
   windowData: LiveStreamWindowData
 }
 
-const getCinemaDisplayConstraints = (presetId: StreamQualityPresetId): DisplayMediaStreamOptions => {
-  const preset = STREAM_QUALITY_PRESETS[presetId]
+const getCinemaDisplayConstraints = (): DisplayMediaStreamOptions => {
   return {
     video: {
       width: { ideal: 1920, max: 2560 },
       height: { ideal: 1080, max: 1440 },
-      frameRate: { ideal: preset.maxFramerate, max: preset.maxFramerate },
+      frameRate: { ideal: 60, max: 60 },
       displaySurface: 'browser'
     },
     audio: {
@@ -47,7 +46,7 @@ const getCinemaDisplayConstraints = (presetId: StreamQualityPresetId): DisplayMe
       noiseSuppression: false,
       autoGainControl: false
     },
-    // @ts-expect-error Chromium display capture hints for stereo movie audio without muting local speakers
+    // @ts-expect-error Chromium display capture hints for stereo audio without muting local speakers
     systemAudio: 'include',
     monitorTypeSurfaces: 'include',
     suppressLocalAudioPlayback: false
@@ -123,7 +122,7 @@ export const LiveStreamWindow: React.FC<LiveStreamWindowProps> = ({ windowData }
     setIsStarting(true)
 
     try {
-      const stream = await navigator.mediaDevices.getDisplayMedia(getCinemaDisplayConstraints(presetId))
+      const stream = await navigator.mediaDevices.getDisplayMedia(getCinemaDisplayConstraints())
       const videoTrack = stream.getVideoTracks()[0]
       if (videoTrack == null) {
         throw new Error('No se capturó pista de video')
@@ -156,6 +155,10 @@ export const LiveStreamWindow: React.FC<LiveStreamWindowProps> = ({ windowData }
           },
           onHostTelemetry: (stats) => {
             setTelemetry(stats)
+          },
+          onPresetChange: (nextPreset) => {
+            setPresetId(nextPreset)
+            toast.message(`Calidad ajustada a ${STREAM_QUALITY_PRESETS[nextPreset].shortLabel}`, 'info')
           },
           onCinemaEvent: (ev) => {
             setEvents((prev) => [...prev.slice(-19), ev])
@@ -197,7 +200,7 @@ export const LiveStreamWindow: React.FC<LiveStreamWindowProps> = ({ windowData }
   const handleSwapScreen = async () => {
     if (!isLive || sessionRef.current == null) return
     try {
-      const newStream = await navigator.mediaDevices.getDisplayMedia(getCinemaDisplayConstraints(presetId))
+      const newStream = await navigator.mediaDevices.getDisplayMedia(getCinemaDisplayConstraints())
       const oldStream = streamRef.current
       streamRef.current = newStream
       setHasAudioTrack(newStream.getAudioTracks().length > 0)
@@ -369,10 +372,10 @@ export const LiveStreamWindow: React.FC<LiveStreamWindowProps> = ({ windowData }
               >
                 <Select.Group>
                   <Select.GroupLabel>Prioridad Codec</Select.GroupLabel>
-                  <Select.Item value='auto'>Auto (VP9 → H.264)</Select.Item>
-                  <Select.Item value='vp9'>VP9 (Alta nitidez)</Select.Item>
-                  <Select.Item value='h264'>H.264 (Universal / Safari)</Select.Item>
-                  <Select.Item value='av1'>AV1 (Máx. compresión)</Select.Item>
+                  <Select.Item value='auto'>Auto (H.264 fluido → VP9)</Select.Item>
+                  <Select.Item value='h264'>H.264 (Más fluido / Celular)</Select.Item>
+                  <Select.Item value='vp9'>VP9 (Más compresión / más CPU)</Select.Item>
+                  <Select.Item value='av1'>AV1 (Experimental)</Select.Item>
                 </Select.Group>
               </Select>
             </TextField>
@@ -504,6 +507,11 @@ export const LiveStreamWindow: React.FC<LiveStreamWindowProps> = ({ windowData }
                           {primaryStats.packetLossPct > 0 && (
                             <span className='text-amber-300'>
                               Loss {primaryStats.packetLossPct}%
+                            </span>
+                          )}
+                          {telemetry?.qualityLimitation != null && telemetry.qualityLimitation !== 'none' && (
+                            <span className='text-amber-300'>
+                              Límite: {telemetry.qualityLimitation}
                             </span>
                           )}
                         </div>

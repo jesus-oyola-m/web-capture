@@ -45,6 +45,7 @@ type ControlChannelMessage =
   | { type: 'event', event: CinemaChatEvent }
   | { type: 'viewer-telemetry', telemetry: StreamTelemetry }
   | { type: 'preset-updated', presetId: StreamQualityPresetId }
+  | { type: 'request-preset', presetId: StreamQualityPresetId }
 
 export interface HostViewerInfo {
   viewerId: string
@@ -92,6 +93,7 @@ export interface CinemaHostCallbacks {
   onViewersChange?: (viewers: HostViewerInfo[]) => void
   onHostTelemetry?: (telemetry: StreamTelemetry | null) => void
   onCinemaEvent?: (event: CinemaChatEvent) => void
+  onPresetChange?: (presetId: StreamQualityPresetId) => void
 }
 
 export class CinemaHostSession {
@@ -359,6 +361,9 @@ export class CinemaHostSession {
         } else if (parsed.type === 'viewer-telemetry') {
           entry.viewerTelemetry = parsed.telemetry
           this.emitViewers()
+        } else if (parsed.type === 'request-preset' && parsed.presetId in STREAM_QUALITY_PRESETS) {
+          this.callbacks.onPresetChange?.(parsed.presetId)
+          void this.updatePreset(parsed.presetId)
         }
       } catch {
         // Ignore malformed control payload
@@ -593,6 +598,13 @@ export class CinemaViewerSession {
     this.jitterBufferMs = targetMs
     if (this.pc != null) {
       applyReceiverJitterBuffer(this.pc, targetMs)
+    }
+  }
+
+  requestPreset (presetId: StreamQualityPresetId): void {
+    if (this.dc?.readyState === 'open') {
+      const msg: ControlChannelMessage = { type: 'request-preset', presetId }
+      this.dc.send(JSON.stringify(msg))
     }
   }
 

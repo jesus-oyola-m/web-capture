@@ -411,31 +411,75 @@ const WatchLivePage = () => {
         </div>
       </header>
 
-      {/* Expandable Stats for Nerds panel */}
-      {showStats && telemetry != null && (
+      {/* Expandable Quality & Stats panel */}
+      {showStats && (
         <aside
-          aria-label='Estadísticas en vivo'
-          className='absolute top-14 right-4 z-30 w-64 rounded-xl border border-white/15 bg-black/85 p-3 text-xs backdrop-blur-md shadow-xl'
+          aria-label='Calidad y estadísticas en vivo'
+          className='absolute top-14 right-4 z-30 w-72 rounded-xl border border-white/15 bg-black/90 p-3.5 text-xs backdrop-blur-md shadow-xl flex flex-col gap-3'
         >
-          <h2 className='font-semibold text-neutral-200 mb-2'>Señal en vivo</h2>
-          <dl className='grid grid-cols-2 gap-y-1 text-[0.7rem] font-mono'>
-            <dt className='text-neutral-400'>Resolución</dt>
-            <dd className='text-right text-emerald-300'>{telemetry.width}×{telemetry.height}</dd>
-            <dt className='text-neutral-400'>FPS</dt>
-            <dd className='text-right'>{telemetry.fps} fps</dd>
-            <dt className='text-neutral-400'>Video</dt>
-            <dd className='text-right text-sky-300'>{telemetry.videoBitrateMbps} Mbps</dd>
-            <dt className='text-neutral-400'>Audio Opus</dt>
-            <dd className='text-right'>{telemetry.audioBitrateKbps} kbps</dd>
-            <dt className='text-neutral-400'>Codec</dt>
-            <dd className='text-right'>{telemetry.codec}</dd>
-            <dt className='text-neutral-400'>Latencia</dt>
-            <dd className='text-right'>{telemetry.rttMs != null ? `${telemetry.rttMs} ms` : '—'}</dd>
-            <dt className='text-neutral-400'>Pérdida</dt>
-            <dd className='text-right'>{telemetry.packetLossPct}%</dd>
-            <dt className='text-neutral-400'>Ruta</dt>
-            <dd className='text-right'>{telemetry.routeType}</dd>
-          </dl>
+          <div className='flex flex-col gap-1.5'>
+            <label htmlFor='viewer-quality-select' className='font-semibold text-neutral-200'>
+              Calidad de video (en vivo)
+            </label>
+            <select
+              id='viewer-quality-select'
+              value={presetId}
+              onChange={(e) => {
+                const next = e.target.value as StreamQualityPresetId
+                setPresetId(next)
+                sessionRef.current?.requestPreset(next)
+              }}
+              className='w-full rounded-md border border-white/20 bg-neutral-900 px-2.5 py-1.5 text-xs text-white outline-none focus:border-rose-500'
+            >
+              {Object.values(STREAM_QUALITY_PRESETS).map((preset) => (
+                <option key={preset.id} value={preset.id}>
+                  {preset.label}
+                </option>
+              ))}
+            </select>
+          </div>
+
+          <div className='flex flex-col gap-1.5 md:hidden'>
+            <label htmlFor='viewer-buffer-mobile' className='font-semibold text-neutral-200'>
+              Buffer anti-cortes
+            </label>
+            <select
+              id='viewer-buffer-mobile'
+              value={bufferMs}
+              onChange={(e) => { handleBufferChange(Number(e.target.value)) }}
+              className='w-full rounded-md border border-white/20 bg-neutral-900 px-2.5 py-1.5 text-xs text-white outline-none focus:border-rose-500'
+            >
+              {BUFFER_OPTIONS.map((opt) => (
+                <option key={opt.ms} value={opt.ms}>
+                  {opt.label}
+                </option>
+              ))}
+            </select>
+          </div>
+
+          {telemetry != null && (
+            <div className='border-t border-white/10 pt-2.5'>
+              <h2 className='font-semibold text-neutral-200 mb-2'>Señal en vivo</h2>
+              <dl className='grid grid-cols-2 gap-y-1 text-[0.7rem] font-mono'>
+                <dt className='text-neutral-400'>Resolución</dt>
+                <dd className='text-right text-emerald-300'>{telemetry.width}×{telemetry.height}</dd>
+                <dt className='text-neutral-400'>FPS</dt>
+                <dd className='text-right'>{telemetry.fps} fps</dd>
+                <dt className='text-neutral-400'>Video</dt>
+                <dd className='text-right text-sky-300'>{telemetry.videoBitrateMbps} Mbps</dd>
+                <dt className='text-neutral-400'>Audio Opus</dt>
+                <dd className='text-right'>{telemetry.audioBitrateKbps} kbps</dd>
+                <dt className='text-neutral-400'>Codec</dt>
+                <dd className='text-right'>{telemetry.codec}</dd>
+                <dt className='text-neutral-400'>Latencia</dt>
+                <dd className='text-right'>{telemetry.rttMs != null ? `${telemetry.rttMs} ms` : '—'}</dd>
+                <dt className='text-neutral-400'>Pérdida</dt>
+                <dd className='text-right'>{telemetry.packetLossPct}%</dd>
+                <dt className='text-neutral-400'>Ruta</dt>
+                <dd className='text-right'>{telemetry.routeType}</dd>
+              </dl>
+            </div>
+          )}
         </aside>
       )}
 
