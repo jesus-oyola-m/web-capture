@@ -328,6 +328,11 @@ export const LiveStreamWindow: React.FC<LiveStreamWindowProps> = ({ windowData }
         )
       } else if (res.requiresPin) {
         toast.message('PIN incorrecto. Verifica TURN_ACCESS_PIN en Vercel.', 'error')
+      } else if (res.provider === 'error' || res.error != null) {
+        toast.message(
+          `PIN válido, pero falló la llave TURN: ${res.error ?? 'revisa KEY_ID y API_TOKEN en Vercel'}`,
+          'error'
+        )
       } else {
         toast.message('PIN guardado (aún no hay proveedor TURN configurado en Vercel)', 'info')
       }

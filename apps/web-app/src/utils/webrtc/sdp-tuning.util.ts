@@ -138,6 +138,7 @@ export interface ManagedTurnResult {
   iceServers: RTCIceServer[]
   requiresPin: boolean
   protected: boolean
+  error?: string
 }
 
 export interface FetchManagedTurnOptions {
@@ -242,14 +243,18 @@ export const fetchManagedTurnServers = async (
         iceServers?: unknown
         requiresPin?: unknown
         protected?: unknown
+        error?: unknown
       }
+
+      const errorText = typeof data?.error === 'string' ? data.error : undefined
 
       if (response.status === 401 || data?.requiresPin === true) {
         const locked: ManagedTurnResult = {
           provider: 'locked',
           iceServers: [],
           requiresPin: true,
-          protected: true
+          protected: true,
+          ...(errorText != null ? { error: errorText } : {})
         }
         cachedManagedTurn = { cacheKey, expiresAt: Date.now() + 30_000, result: locked }
         return locked
@@ -266,11 +271,12 @@ export const fetchManagedTurnServers = async (
         provider,
         iceServers,
         requiresPin: false,
-        protected: data?.protected === true
+        protected: data?.protected === true,
+        ...(errorText != null ? { error: errorText } : {})
       }
 
       // Cache valid room-scoped TURN credentials for 20 minutes (Cloudflare TTL is 4h)
-      const ttlMs = iceServers.length > 0 ? 20 * 60_000 : 60_000
+      const ttlMs = iceServers.length > 0 ? 20 * 60_000 : 10_000
       cachedManagedTurn = { cacheKey, expiresAt: Date.now() + ttlMs, result }
       return result
     } catch {

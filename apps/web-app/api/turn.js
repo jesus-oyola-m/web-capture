@@ -64,7 +64,7 @@ const getConfiguredProviderName = () => {
 
 const fetchCloudflareTurn = async (roomId) => {
   const keyId = process.env.CLOUDFLARE_TURN_KEY_ID?.trim()
-  const apiToken = process.env.CLOUDFLARE_TURN_API_TOKEN?.trim()
+  const apiToken = process.env.CLOUDFLARE_TURN_API_TOKEN?.trim().replace(/^Bearer\s+/i, '')
   if (!keyId || !apiToken) return null
 
   const payload = {
@@ -85,7 +85,12 @@ const fetchCloudflareTurn = async (roomId) => {
   )
 
   if (!response.ok) {
-    throw new Error(`Cloudflare TURN error (${response.status})`)
+    let detail = ''
+    try {
+      const errText = await response.text()
+      detail = errText.slice(0, 140)
+    } catch {}
+    throw new Error(`Cloudflare TURN error (${response.status})${detail ? `: ${detail}` : ''}`)
   }
 
   const data = await response.json()
