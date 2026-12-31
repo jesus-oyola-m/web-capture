@@ -111,6 +111,7 @@ export interface CinemaHostCallbacks {
 }
 
 export class CinemaHostSession {
+  private readonly roomId: string
   private readonly signaling: EncryptedMqttSignaling<SignalMessage>
   private readonly callbacks: CinemaHostCallbacks
   private readonly peers = new Map<string, ViewerPeerEntry>()
@@ -131,6 +132,7 @@ export class CinemaHostSession {
     customTurn?: CustomTurnConfig | null
     callbacks: CinemaHostCallbacks
   }) {
+    this.roomId = params.roomId
     this.stream = params.stream
     this.presetId = params.presetId
     this.preferredCodec = params.preferredCodec
@@ -154,7 +156,7 @@ export class CinemaHostSession {
 
   start (): void {
     this.closed = false
-    void fetchManagedTurnServers()
+    void fetchManagedTurnServers({ roomId: this.roomId })
     void applyTrackCapturePreset(this.stream.getVideoTracks()[0], STREAM_QUALITY_PRESETS[this.presetId])
     this.signaling.connect()
     this.statsInterval = setInterval(() => {
@@ -344,7 +346,7 @@ export class CinemaHostSession {
   private async createPeerForViewer (viewerId: string): Promise<void> {
     this.creatingPeers.add(viewerId)
     try {
-      const iceServers = await resolveIceServers(this.customTurn)
+      const iceServers = await resolveIceServers(this.customTurn, null, { roomId: this.roomId })
       if (this.closed) return
 
       const existing = this.peers.get(viewerId)
@@ -671,7 +673,6 @@ export class CinemaViewerSession {
 
   start (): void {
     this.closed = false
-    void fetchManagedTurnServers()
     this.callbacks.onPhaseChange?.('connecting-signaling')
     this.signaling.connect()
     this.statsInterval = setInterval(() => {

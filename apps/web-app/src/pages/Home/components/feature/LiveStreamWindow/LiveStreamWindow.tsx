@@ -7,7 +7,9 @@ import {
   fetchManagedTurnServers,
   generateRoomCredentials,
   loadCustomTurnConfig,
+  loadTurnAccessPin,
   saveCustomTurnConfig,
+  saveTurnAccessPin,
   STREAM_QUALITY_PRESETS,
   type CinemaChatEvent,
   type CustomTurnConfig,
@@ -78,7 +80,11 @@ export const LiveStreamWindow: React.FC<LiveStreamWindowProps> = ({ windowData }
   const [turnUrls, setTurnUrls] = useState(initialTurn?.urls ?? '')
   const [turnUser, setTurnUser] = useState(initialTurn?.username ?? '')
   const [turnPass, setTurnPass] = useState(initialTurn?.credential ?? '')
+  const [turnPin, setTurnPin] = useState(() => loadTurnAccessPin())
   const [managedTurnProvider, setManagedTurnProvider] = useState<string>('none')
+  const [managedTurnRequiresPin, setManagedTurnRequiresPin] = useState(false)
+  const [managedTurnProtected, setManagedTurnProtected] = useState(false)
+  const [isCheckingTurnPin, setIsCheckingTurnPin] = useState(false)
 
   const sessionRef = useRef<CinemaHostSession | null>(null)
   const streamRef = useRef<MediaStream | null>(null)
@@ -113,9 +119,10 @@ export const LiveStreamWindow: React.FC<LiveStreamWindowProps> = ({ windowData }
   useEffect(() => {
     let active = true
     void fetchManagedTurnServers().then((res) => {
-      if (active && res.iceServers.length > 0) {
-        setManagedTurnProvider(res.provider)
-      }
+      if (!active) return
+      setManagedTurnRequiresPin(res.requiresPin)
+      setManagedTurnProtected(res.protected)
+      setManagedTurnProvider(res.iceServers.length > 0 ? res.provider : 'none')
     })
     return () => {
       active = false
@@ -303,6 +310,30 @@ export const LiveStreamWindow: React.FC<LiveStreamWindowProps> = ({ windowData }
       credential: turnPass.trim()
     })
     toast.message('Configuración TURN guardada para próximas sesiones', 'success')
+  }
+
+  const handleSaveTurnPin = async () => {
+    setIsCheckingTurnPin(true)
+    try {
+      saveTurnAccessPin(turnPin)
+      const res = await fetchManagedTurnServers({ forceRefresh: true, pin: turnPin })
+      setManagedTurnRequiresPin(res.requiresPin)
+      setManagedTurnProtected(res.protected)
+      setManagedTurnProvider(res.iceServers.length > 0 ? res.provider : 'none')
+
+      if (res.iceServers.length > 0) {
+        toast.message(
+          `PIN verificado · TURN privado (${res.provider}) listo para tus salas`,
+          'success'
+        )
+      } else if (res.requiresPin) {
+        toast.message('PIN incorrecto. Verifica TURN_ACCESS_PIN en Vercel.', 'error')
+      } else {
+        toast.message('PIN guardado (aún no hay proveedor TURN configurado en Vercel)', 'info')
+      }
+    } finally {
+      setIsCheckingTurnPin(false)
+    }
   }
 
   const connectedViewers = viewers.filter((v) => v.state === 'connected').length
@@ -603,57 +634,87 @@ export const LiveStreamWindow: React.FC<LiveStreamWindowProps> = ({ windowData }
               </ul>
             </details>
 
-            <details>
+            <details open={managedTurnRequiresPin}>
               <summary className='cursor-pointer text-neutral-300 hover:text-white select-none flex items-center justify-between gap-2'>
                 <span>TURN / Relay anti-CGNAT (redes estrictas)</span>
                 {managedTurnProvider !== 'none'
                   ? (
                     <span className='rounded-full bg-emerald-500/20 border border-emerald-500/40 px-2 py-0.5 text-[0.65rem] font-medium text-emerald-300'>
-                      Activo ({managedTurnProvider})
+                      {managedTurnProtected ? `Protegido (${managedTurnProvider})` : `Activo (${managedTurnProvider})`}
                     </span>
                     )
-                  : turnUrls.trim() !== ''
+                  : managedTurnRequiresPin
                     ? (
-                      <span className='rounded-full bg-emerald-500/20 border border-emerald-500/40 px-2 py-0.5 text-[0.65rem] font-medium text-emerald-300'>
-                        Personalizado
+                      <span className='rounded-full bg-amber-500/20 border border-amber-500/40 px-2 py-0.5 text-[0.65rem] font-medium text-amber-300'>
+                        PIN requerido
                       </span>
                       )
-                    : (
-                      <span className='rounded-full bg-neutral-800 border border-neutral-700 px-2 py-0.5 text-[0.65rem] text-neutral-400'>
-                        Solo P2P
-                      </span>
-                      )}
+                    : turnUrls.trim() !== ''
+                      ? (
+                        <span className='rounded-full bg-emerald-500/20 border border-emerald-500/40 px-2 py-0.5 text-[0.65rem] font-medium text-emerald-300'>
+                          Personalizado
+                        </span>
+                        )
+                      : (
+                        <span className='rounded-full bg-neutral-800 border border-neutral-700 px-2 py-0.5 text-[0.65rem] text-neutral-400'>
+                          Solo P2P
+                        </span>
+                        )}
               </summary>
               <div className='mt-2 flex flex-col gap-2.5 rounded-lg bg-neutral-950/70 p-3 border border-neutral-800'>
                 <p className='text-[0.72rem] text-neutral-400 leading-relaxed'>
                   {managedTurnProvider !== 'none'
-                    ? `Servidor TURN automático activo vía ${managedTurnProvider}. Si el P2P directo está bloqueado por operadoras, usa el relay automáticamente.`
-                    : 'Si las operadoras usan CGNAT estricto, pega una URL de credenciales Metered (https://...metered.live/api/v1/turn/credentials?apiKey=...) o un servidor turn: manual.'}
+                    ? `TURN ${managedTurnProtected ? 'privado (solo con tu PIN)' : 'automático'} activo vía ${managedTurnProvider}. Cada sala recibe su propia credencial temporal de 4h cifrada.`
+                    : managedTurnRequiresPin
+                      ? 'El servidor TURN está protegido con TURN_ACCESS_PIN. Ingresa tu PIN de anfitrión aquí una sola vez (quien recibe el enlace NO necesita PIN).'
+                      : 'Si las operadoras usan CGNAT estricto, configura Cloudflare/Metered en Vercel o pega aquí un servidor TURN manual.'}
                 </p>
-                <Input
-                  value={turnUrls}
-                  onChange={(e) => { setTurnUrls(e.target.value) }}
-                  placeholder='https://tu-app.metered.live/api/v1/turn/credentials?apiKey=... o turn:...'
-                  className='bg-neutral-900 border-neutral-700'
-                />
-                <div className='grid grid-cols-2 gap-2'>
-                  <Input
-                    value={turnUser}
-                    onChange={(e) => { setTurnUser(e.target.value) }}
-                    placeholder='Username (solo si es turn:)'
-                    className='bg-neutral-900 border-neutral-700'
-                  />
+
+                <div className='flex gap-2'>
                   <Input
                     type='password'
-                    value={turnPass}
-                    onChange={(e) => { setTurnPass(e.target.value) }}
-                    placeholder='Credential (solo si es turn:)'
+                    value={turnPin}
+                    onChange={(e) => { setTurnPin(e.target.value) }}
+                    placeholder='PIN de anfitrión (TURN_ACCESS_PIN)'
+                    className='flex-1 bg-neutral-900 border-neutral-700'
+                  />
+                  <Button
+                    type='button'
+                    disabled={isCheckingTurnPin}
+                    onClick={() => { void handleSaveTurnPin() }}
+                    className='px-3 py-1.5 text-xs rounded-md bg-neutral-800 hover:bg-neutral-700 border-neutral-700'
+                  >
+                    {isCheckingTurnPin ? 'Verificando...' : 'Guardar PIN'}
+                  </Button>
+                </div>
+
+                <div className='border-t border-neutral-800/80 pt-2.5 flex flex-col gap-2'>
+                  <span className='text-[0.68rem] text-neutral-500'>O pegar TURN manual (opcional):</span>
+                  <Input
+                    value={turnUrls}
+                    onChange={(e) => { setTurnUrls(e.target.value) }}
+                    placeholder='https://tu-app.metered.live/api/v1/turn/credentials?apiKey=... o turn:...'
                     className='bg-neutral-900 border-neutral-700'
                   />
+                  <div className='grid grid-cols-2 gap-2'>
+                    <Input
+                      value={turnUser}
+                      onChange={(e) => { setTurnUser(e.target.value) }}
+                      placeholder='Username (solo si es turn:)'
+                      className='bg-neutral-900 border-neutral-700'
+                    />
+                    <Input
+                      type='password'
+                      value={turnPass}
+                      onChange={(e) => { setTurnPass(e.target.value) }}
+                      placeholder='Credential (solo si es turn:)'
+                      className='bg-neutral-900 border-neutral-700'
+                    />
+                  </div>
+                  <Button type='button' onClick={handleSaveTurn} className='py-1.5 text-xs rounded-md'>
+                    Guardar TURN manual
+                  </Button>
                 </div>
-                <Button type='button' onClick={handleSaveTurn} className='py-1.5 text-xs rounded-md'>
-                  Guardar TURN
-                </Button>
               </div>
             </details>
           </div>

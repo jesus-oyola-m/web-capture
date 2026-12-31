@@ -89,6 +89,25 @@ export interface CustomTurnConfig {
 }
 
 const CUSTOM_TURN_STORAGE_KEY = 'webcapture:custom-turn-config'
+const TURN_PIN_STORAGE_KEY = 'webcapture:turn-access-pin'
+
+export const loadTurnAccessPin = (): string => {
+  try {
+    return localStorage.getItem(TURN_PIN_STORAGE_KEY)?.trim() ?? ''
+  } catch {
+    return ''
+  }
+}
+
+export const saveTurnAccessPin = (pin: string): void => {
+  const trimmed = pin.trim()
+  if (trimmed === '') {
+    localStorage.removeItem(TURN_PIN_STORAGE_KEY)
+  } else {
+    localStorage.setItem(TURN_PIN_STORAGE_KEY, trimmed)
+  }
+  cachedManagedTurn = null
+}
 
 export const loadCustomTurnConfig = (): CustomTurnConfig | null => {
   try {
@@ -117,6 +136,14 @@ export const saveCustomTurnConfig = (config: CustomTurnConfig | null): void => {
 export interface ManagedTurnResult {
   provider: string
   iceServers: RTCIceServer[]
+  requiresPin: boolean
+  protected: boolean
+}
+
+export interface FetchManagedTurnOptions {
+  forceRefresh?: boolean
+  roomId?: string
+  pin?: string
 }
 
 const isValidIceServerEntry = (entry: unknown): entry is RTCIceServer => {
@@ -155,57 +182,110 @@ export const extractRelayIceServers = (servers: RTCIceServer[]): RTCIceServer[] 
   })
 }
 
-let cachedManagedTurn: { expiresAt: number, result: ManagedTurnResult } | null = null
-let pendingManagedTurnPromise: Promise<ManagedTurnResult> | null = null
+let cachedManagedTurn: { cacheKey: string, expiresAt: number, result: ManagedTurnResult } | null = null
+let pendingManagedTurn: { cacheKey: string, promise: Promise<ManagedTurnResult> } | null = null
 
-export const fetchManagedTurnServers = async (forceRefresh = false): Promise<ManagedTurnResult> => {
+export const fetchManagedTurnServers = async (
+  options?: FetchManagedTurnOptions
+): Promise<ManagedTurnResult> => {
+  const emptyResult: ManagedTurnResult = {
+    provider: 'none',
+    iceServers: [],
+    requiresPin: false,
+    protected: false
+  }
   if (typeof window === 'undefined' || typeof fetch !== 'function') {
-    return { provider: 'none', iceServers: [] }
+    return emptyResult
   }
 
+  const forceRefresh = options?.forceRefresh === true
+  const roomId = options?.roomId?.trim() ?? ''
+  const effectivePin = options?.pin !== undefined ? options.pin.trim() : loadTurnAccessPin()
+  const cacheKey = `${roomId}::${effectivePin}`
+
   const now = Date.now()
-  if (!forceRefresh && cachedManagedTurn != null && cachedManagedTurn.expiresAt > now) {
+  if (!forceRefresh && cachedManagedTurn != null && cachedManagedTurn.cacheKey === cacheKey && cachedManagedTurn.expiresAt > now) {
     return cachedManagedTurn.result
   }
 
-  if (!forceRefresh && pendingManagedTurnPromise != null) {
-    return await pendingManagedTurnPromise
+  if (!forceRefresh && pendingManagedTurn != null && pendingManagedTurn.cacheKey === cacheKey) {
+    return await pendingManagedTurn.promise
   }
 
-  pendingManagedTurnPromise = (async () => {
+  const promise = (async (): Promise<ManagedTurnResult> => {
     const controller = new AbortController()
     const timer = setTimeout(() => { controller.abort() }, 3000)
     try {
+      const headers: Record<string, string> = {
+        'Content-Type': 'application/json'
+      }
+      if (effectivePin !== '') {
+        headers['x-turn-pin'] = effectivePin
+      }
+
       const response = await fetch('/api/turn', {
-        method: 'GET',
+        method: 'POST',
+        headers,
+        body: JSON.stringify(roomId !== '' ? { roomId } : {}),
         cache: 'no-store',
         signal: controller.signal
       })
+
       const contentType = response.headers.get('content-type') ?? ''
-      if (!response.ok || !contentType.includes('application/json')) {
-        const empty: ManagedTurnResult = { provider: 'none', iceServers: [] }
-        cachedManagedTurn = { expiresAt: Date.now() + 60_000, result: empty }
-        return empty
+      if (!contentType.includes('application/json')) {
+        cachedManagedTurn = { cacheKey, expiresAt: Date.now() + 60_000, result: emptyResult }
+        return emptyResult
       }
-      const data = await response.json() as { provider?: unknown, iceServers?: unknown }
+
+      const data = await response.json() as {
+        provider?: unknown
+        iceServers?: unknown
+        requiresPin?: unknown
+        protected?: unknown
+      }
+
+      if (response.status === 401 || data?.requiresPin === true) {
+        const locked: ManagedTurnResult = {
+          provider: 'locked',
+          iceServers: [],
+          requiresPin: true,
+          protected: true
+        }
+        cachedManagedTurn = { cacheKey, expiresAt: Date.now() + 30_000, result: locked }
+        return locked
+      }
+
+      if (!response.ok) {
+        cachedManagedTurn = { cacheKey, expiresAt: Date.now() + 60_000, result: emptyResult }
+        return emptyResult
+      }
+
       const iceServers = normalizeIceServerList(data?.iceServers)
       const provider = typeof data?.provider === 'string' ? data.provider : 'none'
-      const result: ManagedTurnResult = { provider, iceServers }
-      // Cache valid TURN credentials for 30 minutes (Cloudflare TTL is 24h)
-      const ttlMs = iceServers.length > 0 ? 30 * 60_000 : 2 * 60_000
-      cachedManagedTurn = { expiresAt: Date.now() + ttlMs, result }
+      const result: ManagedTurnResult = {
+        provider,
+        iceServers,
+        requiresPin: false,
+        protected: data?.protected === true
+      }
+
+      // Cache valid room-scoped TURN credentials for 20 minutes (Cloudflare TTL is 4h)
+      const ttlMs = iceServers.length > 0 ? 20 * 60_000 : 60_000
+      cachedManagedTurn = { cacheKey, expiresAt: Date.now() + ttlMs, result }
       return result
     } catch {
-      const fallback: ManagedTurnResult = { provider: 'none', iceServers: [] }
-      cachedManagedTurn = { expiresAt: Date.now() + 30_000, result: fallback }
-      return fallback
+      cachedManagedTurn = { cacheKey, expiresAt: Date.now() + 30_000, result: emptyResult }
+      return emptyResult
     } finally {
       clearTimeout(timer)
-      pendingManagedTurnPromise = null
+      if (pendingManagedTurn?.cacheKey === cacheKey) {
+        pendingManagedTurn = null
+      }
     }
   })()
 
-  return await pendingManagedTurnPromise
+  pendingManagedTurn = { cacheKey, promise }
+  return await promise
 }
 
 const fetchRemoteIceServersUrl = async (url: string): Promise<RTCIceServer[]> => {
@@ -258,10 +338,14 @@ export const getIceServers = (customTurn?: CustomTurnConfig | null): RTCIceServe
 
 export const resolveIceServers = async (
   customTurn?: CustomTurnConfig | null,
-  extraIceServers?: RTCIceServer[] | null
+  extraIceServers?: RTCIceServer[] | null,
+  options?: { roomId?: string, skipManagedFetch?: boolean }
 ): Promise<RTCIceServer[]> => {
   const baseServers = getIceServers(customTurn)
-  const managed = await fetchManagedTurnServers()
+  const hasForwardedRelay = extractRelayIceServers(extraIceServers ?? []).length > 0
+  const managed = (options?.skipManagedFetch === true || hasForwardedRelay)
+    ? { provider: 'forwarded', iceServers: [] }
+    : await fetchManagedTurnServers({ roomId: options?.roomId })
 
   const effectiveTurn = customTurn !== undefined ? customTurn : loadCustomTurnConfig()
   let remoteCustomServers: RTCIceServer[] = []
