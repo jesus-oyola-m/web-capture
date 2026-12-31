@@ -4,7 +4,9 @@ import {
   applyCodecPreferences,
   applyReceiverJitterBuffer,
   applySenderEncodingPreset,
-  getIceServers,
+  extractRelayIceServers,
+  fetchManagedTurnServers,
+  resolveIceServers,
   STREAM_QUALITY_PRESETS,
   tuneSdpForCinema,
   type CustomTurnConfig,
@@ -35,7 +37,14 @@ export interface CinemaChatEvent {
 
 type SignalMessage =
   | { type: 'viewer-join' }
-  | { type: 'offer', sessionId: string, sdp: string, presetId: StreamQualityPresetId, turnConfig?: CustomTurnConfig | null }
+  | {
+    type: 'offer'
+    sessionId: string
+    sdp: string
+    presetId: StreamQualityPresetId
+    turnConfig?: CustomTurnConfig | null
+    turnServers?: RTCIceServer[]
+  }
   | { type: 'answer', sessionId: string, sdp: string }
   | { type: 'ice', sessionId: string, candidate: RTCIceCandidateInit }
   | { type: 'host-ended' }
@@ -61,6 +70,7 @@ interface ViewerPeerEntry {
   dc: RTCDataChannel | null
   videoSender: RTCRtpSender | null
   audioSender: RTCRtpSender | null
+  relayIceServers: RTCIceServer[]
   pendingIce: RTCIceCandidateInit[]
   remoteDescSet: boolean
   lastBytesSent: number
@@ -102,6 +112,7 @@ export class CinemaHostSession {
   private readonly signaling: EncryptedMqttSignaling<SignalMessage>
   private readonly callbacks: CinemaHostCallbacks
   private readonly peers = new Map<string, ViewerPeerEntry>()
+  private readonly creatingPeers = new Set<string>()
   private readonly customTurn?: CustomTurnConfig | null
   private stream: MediaStream
   private presetId: StreamQualityPresetId
@@ -141,6 +152,7 @@ export class CinemaHostSession {
 
   start (): void {
     this.closed = false
+    void fetchManagedTurnServers()
     this.signaling.connect()
     this.statsInterval = setInterval(() => {
       void this.collectStats()
@@ -254,6 +266,7 @@ export class CinemaHostSession {
     if (this.closed) return
 
     if (msg.type === 'viewer-join') {
+      if (this.creatingPeers.has(fromPeerId)) return
       const existing = this.peers.get(fromPeerId)
       if (
         existing != null &&
@@ -320,111 +333,121 @@ export class CinemaHostSession {
   }
 
   private async createPeerForViewer (viewerId: string): Promise<void> {
-    const existing = this.peers.get(viewerId)
-    if (existing != null) {
-      existing.dc?.close()
-      existing.pc.close()
-      this.peers.delete(viewerId)
-    }
+    this.creatingPeers.add(viewerId)
+    try {
+      const iceServers = await resolveIceServers(this.customTurn)
+      if (this.closed) return
 
-    const sessionId = crypto.randomUUID().slice(0, 12)
-    const pc = new RTCPeerConnection({
-      iceServers: getIceServers(this.customTurn),
-      bundlePolicy: 'max-bundle',
-      rtcpMuxPolicy: 'require'
-    })
-
-    const videoTrack = this.stream.getVideoTracks()[0] ?? null
-    const audioTrack = this.stream.getAudioTracks()[0] ?? null
-
-    let videoSender: RTCRtpSender | null = null
-    let audioSender: RTCRtpSender | null = null
-
-    if (videoTrack != null) {
-      const transceiver = pc.addTransceiver(videoTrack, {
-        direction: 'sendonly',
-        streams: [this.stream]
-      })
-      applyCodecPreferences(transceiver, this.preferredCodec)
-      videoSender = transceiver.sender
-    }
-
-    if (audioTrack != null) {
-      const audioTransceiver = pc.addTransceiver(audioTrack, {
-        direction: 'sendonly',
-        streams: [this.stream]
-      })
-      audioSender = audioTransceiver.sender
-    }
-
-    const dc = pc.createDataChannel('cinema-control', { ordered: true })
-
-    const entry: ViewerPeerEntry = {
-      viewerId,
-      sessionId,
-      createdAt: Date.now(),
-      pc,
-      dc,
-      videoSender,
-      audioSender,
-      pendingIce: [],
-      remoteDescSet: false,
-      lastBytesSent: 0,
-      lastAudioBytesSent: 0,
-      lastStatsTs: 0,
-      restartingIce: false,
-      viewerTelemetry: null,
-      hostTelemetry: null
-    }
-
-    dc.addEventListener('message', (ev) => {
-      try {
-        const parsed = JSON.parse(String(ev.data)) as ControlChannelMessage
-        if (parsed.type === 'event') {
-          this.callbacks.onCinemaEvent?.(parsed.event)
-        } else if (parsed.type === 'viewer-telemetry') {
-          entry.viewerTelemetry = parsed.telemetry
-          this.emitViewers()
-        } else if (parsed.type === 'request-preset' && parsed.presetId in STREAM_QUALITY_PRESETS) {
-          this.callbacks.onPresetChange?.(parsed.presetId)
-          void this.updatePreset(parsed.presetId)
-        }
-      } catch {
-        // Ignore malformed control payload
-      }
-    })
-
-    pc.addEventListener('icecandidate', (ev) => {
-      if (ev.candidate != null && !this.closed) {
-        void this.signaling.send(
-          { type: 'ice', sessionId: entry.sessionId, candidate: ev.candidate.toJSON() },
-          viewerId
-        )
-      }
-    })
-
-    pc.addEventListener('connectionstatechange', () => {
-      this.emitViewers()
-      if (pc.connectionState === 'connected' && !this.closed) {
-        const preset = STREAM_QUALITY_PRESETS[this.presetId]
-        if (entry.videoSender != null) {
-          void applySenderEncodingPreset(entry.videoSender, preset)
-        }
-        if (entry.audioSender != null) {
-          void applyAudioSenderBitrate(entry.audioSender, preset.audioBitrate)
-        }
-      } else if (pc.connectionState === 'failed' && !entry.restartingIce && !this.closed) {
-        entry.restartingIce = true
-        void this.sendOffer(entry, true)
-      } else if (pc.connectionState === 'closed') {
+      const existing = this.peers.get(viewerId)
+      if (existing != null) {
+        existing.dc?.close()
+        existing.pc.close()
         this.peers.delete(viewerId)
-        this.emitViewers()
       }
-    })
 
-    this.peers.set(viewerId, entry)
-    this.emitViewers()
-    await this.sendOffer(entry, false)
+      const sessionId = crypto.randomUUID().slice(0, 12)
+      const relayIceServers = extractRelayIceServers(iceServers)
+      const pc = new RTCPeerConnection({
+        iceServers,
+        bundlePolicy: 'max-bundle',
+        rtcpMuxPolicy: 'require'
+      })
+
+      const videoTrack = this.stream.getVideoTracks()[0] ?? null
+      const audioTrack = this.stream.getAudioTracks()[0] ?? null
+
+      let videoSender: RTCRtpSender | null = null
+      let audioSender: RTCRtpSender | null = null
+
+      if (videoTrack != null) {
+        const transceiver = pc.addTransceiver(videoTrack, {
+          direction: 'sendonly',
+          streams: [this.stream]
+        })
+        applyCodecPreferences(transceiver, this.preferredCodec)
+        videoSender = transceiver.sender
+      }
+
+      if (audioTrack != null) {
+        const audioTransceiver = pc.addTransceiver(audioTrack, {
+          direction: 'sendonly',
+          streams: [this.stream]
+        })
+        audioSender = audioTransceiver.sender
+      }
+
+      const dc = pc.createDataChannel('cinema-control', { ordered: true })
+
+      const entry: ViewerPeerEntry = {
+        viewerId,
+        sessionId,
+        createdAt: Date.now(),
+        pc,
+        dc,
+        videoSender,
+        audioSender,
+        relayIceServers,
+        pendingIce: [],
+        remoteDescSet: false,
+        lastBytesSent: 0,
+        lastAudioBytesSent: 0,
+        lastStatsTs: 0,
+        restartingIce: false,
+        viewerTelemetry: null,
+        hostTelemetry: null
+      }
+
+      dc.addEventListener('message', (ev) => {
+        try {
+          const parsed = JSON.parse(String(ev.data)) as ControlChannelMessage
+          if (parsed.type === 'event') {
+            this.callbacks.onCinemaEvent?.(parsed.event)
+          } else if (parsed.type === 'viewer-telemetry') {
+            entry.viewerTelemetry = parsed.telemetry
+            this.emitViewers()
+          } else if (parsed.type === 'request-preset' && parsed.presetId in STREAM_QUALITY_PRESETS) {
+            this.callbacks.onPresetChange?.(parsed.presetId)
+            void this.updatePreset(parsed.presetId)
+          }
+        } catch {
+          // Ignore malformed control payload
+        }
+      })
+
+      pc.addEventListener('icecandidate', (ev) => {
+        if (ev.candidate != null && !this.closed) {
+          void this.signaling.send(
+            { type: 'ice', sessionId: entry.sessionId, candidate: ev.candidate.toJSON() },
+            viewerId
+          )
+        }
+      })
+
+      pc.addEventListener('connectionstatechange', () => {
+        this.emitViewers()
+        if (pc.connectionState === 'connected' && !this.closed) {
+          const preset = STREAM_QUALITY_PRESETS[this.presetId]
+          if (entry.videoSender != null) {
+            void applySenderEncodingPreset(entry.videoSender, preset)
+          }
+          if (entry.audioSender != null) {
+            void applyAudioSenderBitrate(entry.audioSender, preset.audioBitrate)
+          }
+        } else if (pc.connectionState === 'failed' && !entry.restartingIce && !this.closed) {
+          entry.restartingIce = true
+          void this.sendOffer(entry, true)
+        } else if (pc.connectionState === 'closed') {
+          this.peers.delete(viewerId)
+          this.emitViewers()
+        }
+      })
+
+      this.peers.set(viewerId, entry)
+      this.emitViewers()
+      await this.sendOffer(entry, false)
+    } finally {
+      this.creatingPeers.delete(viewerId)
+    }
   }
 
   private async sendOffer (entry: ViewerPeerEntry, iceRestart: boolean): Promise<void> {
@@ -448,7 +471,8 @@ export class CinemaHostSession {
         sessionId: entry.sessionId,
         sdp: effectiveSdp,
         presetId: this.presetId,
-        ...(this.customTurn != null ? { turnConfig: this.customTurn } : {})
+        ...(this.customTurn != null ? { turnConfig: this.customTurn } : {}),
+        ...(entry.relayIceServers.length > 0 ? { turnServers: entry.relayIceServers } : {})
       },
       entry.viewerId
     )
@@ -629,6 +653,7 @@ export class CinemaViewerSession {
 
   start (): void {
     this.closed = false
+    void fetchManagedTurnServers()
     this.callbacks.onPhaseChange?.('connecting-signaling')
     this.signaling.connect()
     this.statsInterval = setInterval(() => {
@@ -761,10 +786,10 @@ export class CinemaViewerSession {
         this.currentSessionId !== msg.sessionId
       ) {
         this.callbacks.onPhaseChange?.('negotiating')
-        this.createPeerConnection(fromPeerId, msg.sessionId, msg.turnConfig)
+        await this.createPeerConnection(fromPeerId, msg.sessionId, msg.turnConfig, msg.turnServers)
       }
 
-      if (this.pc == null) return
+      if (this.pc == null || this.currentSessionId !== msg.sessionId) return
 
       try {
         await this.pc.setRemoteDescription({ type: 'offer', sdp: msg.sdp })
@@ -805,11 +830,11 @@ export class CinemaViewerSession {
       return
     }
 
-    if (msg.type === 'ice' && this.pc != null) {
+    if (msg.type === 'ice') {
       if (this.currentSessionId != null && msg.sessionId !== this.currentSessionId) {
         return
       }
-      if (this.remoteDescSet) {
+      if (this.pc != null && this.remoteDescSet) {
         try {
           await this.pc.addIceCandidate(msg.candidate)
         } catch {
@@ -821,17 +846,21 @@ export class CinemaViewerSession {
     }
   }
 
-  private createPeerConnection (
+  private async createPeerConnection (
     hostId: string,
     sessionId: string,
-    hostTurn?: CustomTurnConfig | null
-  ): void {
+    hostTurn?: CustomTurnConfig | null,
+    hostTurnServers?: RTCIceServer[]
+  ): Promise<void> {
     this.cleanupPeer()
     this.currentSessionId = sessionId
 
     const effectiveTurn = this.customTurn ?? hostTurn ?? null
+    const iceServers = await resolveIceServers(effectiveTurn, hostTurnServers)
+    if (this.closed || this.currentSessionId !== sessionId) return
+
     const pc = new RTCPeerConnection({
-      iceServers: getIceServers(effectiveTurn),
+      iceServers,
       bundlePolicy: 'max-bundle',
       rtcpMuxPolicy: 'require'
     })

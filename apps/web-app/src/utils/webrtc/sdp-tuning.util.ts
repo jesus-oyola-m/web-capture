@@ -114,6 +114,116 @@ export const saveCustomTurnConfig = (config: CustomTurnConfig | null): void => {
   localStorage.setItem(CUSTOM_TURN_STORAGE_KEY, JSON.stringify(config))
 }
 
+export interface ManagedTurnResult {
+  provider: string
+  iceServers: RTCIceServer[]
+}
+
+const isValidIceServerEntry = (entry: unknown): entry is RTCIceServer => {
+  if (entry == null || typeof entry !== 'object') return false
+  const urls = (entry as { urls?: unknown }).urls
+  if (typeof urls === 'string') return urls.trim() !== ''
+  if (Array.isArray(urls)) {
+    return urls.some((u) => typeof u === 'string' && u.trim() !== '')
+  }
+  return false
+}
+
+const normalizeIceServerList = (raw: unknown): RTCIceServer[] => {
+  if (raw == null) return []
+  const list = Array.isArray(raw) ? raw : [raw]
+  return list.filter(isValidIceServerEntry)
+}
+
+const dedupeIceServers = (servers: RTCIceServer[]): RTCIceServer[] => {
+  const seen = new Set<string>()
+  const out: RTCIceServer[] = []
+  for (const server of servers) {
+    const key = JSON.stringify(server)
+    if (!seen.has(key)) {
+      seen.add(key)
+      out.push(server)
+    }
+  }
+  return out
+}
+
+export const extractRelayIceServers = (servers: RTCIceServer[]): RTCIceServer[] => {
+  return servers.filter((server) => {
+    const urls = Array.isArray(server.urls) ? server.urls : [server.urls]
+    return urls.some((u) => /^turns?:/i.test(u.trim()))
+  })
+}
+
+let cachedManagedTurn: { expiresAt: number, result: ManagedTurnResult } | null = null
+let pendingManagedTurnPromise: Promise<ManagedTurnResult> | null = null
+
+export const fetchManagedTurnServers = async (forceRefresh = false): Promise<ManagedTurnResult> => {
+  if (typeof window === 'undefined' || typeof fetch !== 'function') {
+    return { provider: 'none', iceServers: [] }
+  }
+
+  const now = Date.now()
+  if (!forceRefresh && cachedManagedTurn != null && cachedManagedTurn.expiresAt > now) {
+    return cachedManagedTurn.result
+  }
+
+  if (!forceRefresh && pendingManagedTurnPromise != null) {
+    return await pendingManagedTurnPromise
+  }
+
+  pendingManagedTurnPromise = (async () => {
+    const controller = new AbortController()
+    const timer = setTimeout(() => { controller.abort() }, 3000)
+    try {
+      const response = await fetch('/api/turn', {
+        method: 'GET',
+        cache: 'no-store',
+        signal: controller.signal
+      })
+      const contentType = response.headers.get('content-type') ?? ''
+      if (!response.ok || !contentType.includes('application/json')) {
+        const empty: ManagedTurnResult = { provider: 'none', iceServers: [] }
+        cachedManagedTurn = { expiresAt: Date.now() + 60_000, result: empty }
+        return empty
+      }
+      const data = await response.json() as { provider?: unknown, iceServers?: unknown }
+      const iceServers = normalizeIceServerList(data?.iceServers)
+      const provider = typeof data?.provider === 'string' ? data.provider : 'none'
+      const result: ManagedTurnResult = { provider, iceServers }
+      // Cache valid TURN credentials for 30 minutes (Cloudflare TTL is 24h)
+      const ttlMs = iceServers.length > 0 ? 30 * 60_000 : 2 * 60_000
+      cachedManagedTurn = { expiresAt: Date.now() + ttlMs, result }
+      return result
+    } catch {
+      const fallback: ManagedTurnResult = { provider: 'none', iceServers: [] }
+      cachedManagedTurn = { expiresAt: Date.now() + 30_000, result: fallback }
+      return fallback
+    } finally {
+      clearTimeout(timer)
+      pendingManagedTurnPromise = null
+    }
+  })()
+
+  return await pendingManagedTurnPromise
+}
+
+const fetchRemoteIceServersUrl = async (url: string): Promise<RTCIceServer[]> => {
+  const controller = new AbortController()
+  const timer = setTimeout(() => { controller.abort() }, 3500)
+  try {
+    const response = await fetch(url, { method: 'GET', cache: 'no-store', signal: controller.signal })
+    if (!response.ok) return []
+    const data = await response.json() as { iceServers?: unknown } | unknown[]
+    if (Array.isArray(data)) return normalizeIceServerList(data)
+    return normalizeIceServerList(data?.iceServers)
+  } catch {
+    return []
+  } finally {
+    clearTimeout(timer)
+  }
+}
+
 export const getIceServers = (customTurn?: CustomTurnConfig | null): RTCIceServer[] => {
   const servers: RTCIceServer[] = [
     { urls: 'stun:stun.cloudflare.com:3478' },
@@ -135,7 +245,7 @@ export const getIceServers = (customTurn?: CustomTurnConfig | null): RTCIceServe
   }
 
   const effectiveTurn = customTurn !== undefined ? customTurn : loadCustomTurnConfig()
-  if (effectiveTurn != null && effectiveTurn.urls.trim() !== '') {
+  if (effectiveTurn != null && effectiveTurn.urls.trim() !== '' && !/^https?:\/\//i.test(effectiveTurn.urls.trim())) {
     servers.push({
       urls: effectiveTurn.urls.split(',').map((u) => u.trim()).filter(Boolean),
       ...(effectiveTurn.username !== '' ? { username: effectiveTurn.username } : {}),
@@ -143,7 +253,28 @@ export const getIceServers = (customTurn?: CustomTurnConfig | null): RTCIceServe
     })
   }
 
-  return servers
+  return dedupeIceServers(servers)
+}
+
+export const resolveIceServers = async (
+  customTurn?: CustomTurnConfig | null,
+  extraIceServers?: RTCIceServer[] | null
+): Promise<RTCIceServer[]> => {
+  const baseServers = getIceServers(customTurn)
+  const managed = await fetchManagedTurnServers()
+
+  const effectiveTurn = customTurn !== undefined ? customTurn : loadCustomTurnConfig()
+  let remoteCustomServers: RTCIceServer[] = []
+  if (effectiveTurn != null && /^https?:\/\//i.test(effectiveTurn.urls.trim())) {
+    remoteCustomServers = await fetchRemoteIceServersUrl(effectiveTurn.urls.trim())
+  }
+
+  return dedupeIceServers([
+    ...baseServers,
+    ...managed.iceServers,
+    ...remoteCustomServers,
+    ...(extraIceServers ?? [])
+  ])
 }
 
 export const applyCodecPreferences = (

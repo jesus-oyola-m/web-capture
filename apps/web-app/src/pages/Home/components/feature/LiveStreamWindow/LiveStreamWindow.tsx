@@ -4,6 +4,7 @@ import { toast } from '@/utils/others'
 import {
   buildWatchUrl,
   CinemaHostSession,
+  fetchManagedTurnServers,
   generateRoomCredentials,
   loadCustomTurnConfig,
   saveCustomTurnConfig,
@@ -73,6 +74,7 @@ export const LiveStreamWindow: React.FC<LiveStreamWindowProps> = ({ windowData }
   const [turnUrls, setTurnUrls] = useState(initialTurn?.urls ?? '')
   const [turnUser, setTurnUser] = useState(initialTurn?.username ?? '')
   const [turnPass, setTurnPass] = useState(initialTurn?.credential ?? '')
+  const [managedTurnProvider, setManagedTurnProvider] = useState<string>('none')
 
   const sessionRef = useRef<CinemaHostSession | null>(null)
   const streamRef = useRef<MediaStream | null>(null)
@@ -105,7 +107,14 @@ export const LiveStreamWindow: React.FC<LiveStreamWindowProps> = ({ windowData }
   }
 
   useEffect(() => {
+    let active = true
+    void fetchManagedTurnServers().then((res) => {
+      if (active && res.iceServers.length > 0) {
+        setManagedTurnProvider(res.provider)
+      }
+    })
     return () => {
+      active = false
       if (copyTimerRef.current != null) clearTimeout(copyTimerRef.current)
       void stopBroadcast()
     }
@@ -591,31 +600,50 @@ export const LiveStreamWindow: React.FC<LiveStreamWindowProps> = ({ windowData }
             </details>
 
             <details>
-              <summary className='cursor-pointer text-neutral-300 hover:text-white select-none'>
-                TURN opcional (solo si sus redes tienen CGNAT estricto)
+              <summary className='cursor-pointer text-neutral-300 hover:text-white select-none flex items-center justify-between gap-2'>
+                <span>TURN / Relay anti-CGNAT (redes estrictas)</span>
+                {managedTurnProvider !== 'none'
+                  ? (
+                    <span className='rounded-full bg-emerald-500/20 border border-emerald-500/40 px-2 py-0.5 text-[0.65rem] font-medium text-emerald-300'>
+                      Activo ({managedTurnProvider})
+                    </span>
+                    )
+                  : turnUrls.trim() !== ''
+                    ? (
+                      <span className='rounded-full bg-emerald-500/20 border border-emerald-500/40 px-2 py-0.5 text-[0.65rem] font-medium text-emerald-300'>
+                        Personalizado
+                      </span>
+                      )
+                    : (
+                      <span className='rounded-full bg-neutral-800 border border-neutral-700 px-2 py-0.5 text-[0.65rem] text-neutral-400'>
+                        Solo P2P
+                      </span>
+                      )}
               </summary>
               <div className='mt-2 flex flex-col gap-2.5 rounded-lg bg-neutral-950/70 p-3 border border-neutral-800'>
                 <p className='text-[0.72rem] text-neutral-400 leading-relaxed'>
-                  Normalmente conecta directo P2P con STUN. Si alguna red corporativa o CGNAT bloquea P2P, pega aquí un servidor TURN (ej. Cloudflare Calls o Metered).
+                  {managedTurnProvider !== 'none'
+                    ? `Servidor TURN automático activo vía ${managedTurnProvider}. Si el P2P directo está bloqueado por operadoras, usa el relay automáticamente.`
+                    : 'Si las operadoras usan CGNAT estricto, pega una URL de credenciales Metered (https://...metered.live/api/v1/turn/credentials?apiKey=...) o un servidor turn: manual.'}
                 </p>
                 <Input
                   value={turnUrls}
                   onChange={(e) => { setTurnUrls(e.target.value) }}
-                  placeholder='turn:global.relay.metered.ca:80'
+                  placeholder='https://tu-app.metered.live/api/v1/turn/credentials?apiKey=... o turn:...'
                   className='bg-neutral-900 border-neutral-700'
                 />
                 <div className='grid grid-cols-2 gap-2'>
                   <Input
                     value={turnUser}
                     onChange={(e) => { setTurnUser(e.target.value) }}
-                    placeholder='Username'
+                    placeholder='Username (solo si es turn:)'
                     className='bg-neutral-900 border-neutral-700'
                   />
                   <Input
                     type='password'
                     value={turnPass}
                     onChange={(e) => { setTurnPass(e.target.value) }}
-                    placeholder='Credential'
+                    placeholder='Credential (solo si es turn:)'
                     className='bg-neutral-900 border-neutral-700'
                   />
                 </div>
