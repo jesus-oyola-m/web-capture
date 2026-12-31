@@ -42,8 +42,9 @@ const WatchLivePage = () => {
   const secretKey = typeof window !== 'undefined' ? window.location.hash.slice(1) : ''
 
   const [phase, setPhase] = useState<ViewerConnectionPhase>('connecting-signaling')
+  const [errorDetail, setErrorDetail] = useState<string | null>(null)
   const [telemetry, setTelemetry] = useState<StreamTelemetry | null>(null)
-  const [presetId, setPresetId] = useState<StreamQualityPresetId>('cinema-1080p30')
+  const [presetId, setPresetId] = useState<StreamQualityPresetId>('smooth-720p60')
   const [needsAudioUnlock, setNeedsAudioUnlock] = useState(false)
   const [isMuted, setIsMuted] = useState(false)
   const [volume, setVolume] = useState(1)
@@ -88,6 +89,12 @@ const WatchLivePage = () => {
       callbacks: {
         onPhaseChange: (nextPhase) => {
           setPhase(nextPhase)
+          if (nextPhase === 'live' || nextPhase === 'waiting-host') {
+            setErrorDetail(null)
+          }
+        },
+        onErrorDetail: (detail) => {
+          setErrorDetail(detail)
         },
         onStream: (stream) => {
           const videoEl = videoRef.current
@@ -319,16 +326,27 @@ const WatchLivePage = () => {
                 <>
                   <span className='size-8 rounded-full border-2 border-rose-500 border-t-transparent animate-spin' aria-hidden='true' />
                   <h1 className='text-lg font-bold'>
-                    {phase === 'connecting-signaling' && 'Conectando a la sala privada...'}
-                    {phase === 'waiting-host' && 'Esperando la pantalla compartida...'}
-                    {phase === 'negotiating' && 'Negociando video HD + Audio Estéreo...'}
-                    {phase === 'reconnecting' && 'Reconectando señal P2P...'}
-                    {phase === 'error' && 'No se pudo establecer la conexión'}
+                    <span>
+                      {phase === 'connecting-signaling'
+                        ? 'Conectando a la sala privada...'
+                        : phase === 'waiting-host'
+                          ? 'Esperando la pantalla compartida...'
+                          : phase === 'negotiating'
+                            ? 'Negociando video HD + Audio Estéreo...'
+                            : phase === 'reconnecting'
+                              ? 'Reconectando señal P2P...'
+                              : 'No se pudo establecer la conexión'}
+                    </span>
                   </h1>
                   <p className='text-xs text-neutral-400'>
-                    Sala <code className='text-neutral-200'>{roomId}</code> · Cifrado extremo a extremo · Buffer cine {bufferMs}ms
+                    Sala <code className='text-neutral-200'>{roomId}</code> · Cifrado extremo a extremo · Buffer {bufferMs}ms
                   </p>
-                  {(phase === 'reconnecting' || phase === 'error') && (
+                  {errorDetail != null && (
+                    <p className='text-[0.72rem] text-amber-300/95 bg-amber-500/10 border border-amber-500/30 rounded-lg px-3 py-2 leading-relaxed'>
+                      {errorDetail}
+                    </p>
+                  )}
+                  {(phase === 'reconnecting' || phase === 'error' || errorDetail != null) && (
                     <button
                       type='button'
                       onClick={() => { sessionRef.current?.reconnect() }}

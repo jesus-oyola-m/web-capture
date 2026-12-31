@@ -56,7 +56,7 @@ const getCinemaDisplayConstraints = (): DisplayMediaStreamOptions => {
 export const LiveStreamWindow: React.FC<LiveStreamWindowProps> = ({ windowData }) => {
   const [isLive, setIsLive] = useState(false)
   const [isStarting, setIsStarting] = useState(false)
-  const [presetId, setPresetId] = useState<StreamQualityPresetId>('cinema-1080p30')
+  const [presetId, setPresetId] = useState<StreamQualityPresetId>('smooth-720p60')
   const [preferredCodec, setPreferredCodec] = useState<PreferredVideoCodec>('auto')
   const [shareUrl, setShareUrl] = useState('')
   const [hasAudioTrack, setHasAudioTrack] = useState(true)

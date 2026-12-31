@@ -35,9 +35,9 @@ export interface CinemaChatEvent {
 
 type SignalMessage =
   | { type: 'viewer-join' }
-  | { type: 'offer', sdp: string, presetId: StreamQualityPresetId }
-  | { type: 'answer', sdp: string }
-  | { type: 'ice', candidate: RTCIceCandidateInit }
+  | { type: 'offer', sessionId: string, sdp: string, presetId: StreamQualityPresetId, turnConfig?: CustomTurnConfig | null }
+  | { type: 'answer', sessionId: string, sdp: string }
+  | { type: 'ice', sessionId: string, candidate: RTCIceCandidateInit }
   | { type: 'host-ended' }
   | { type: 'viewer-left' }
 
@@ -55,6 +55,8 @@ export interface HostViewerInfo {
 
 interface ViewerPeerEntry {
   viewerId: string
+  sessionId: string
+  createdAt: number
   pc: RTCPeerConnection
   dc: RTCDataChannel | null
   videoSender: RTCRtpSender | null
@@ -252,6 +254,15 @@ export class CinemaHostSession {
     if (this.closed) return
 
     if (msg.type === 'viewer-join') {
+      const existing = this.peers.get(fromPeerId)
+      if (
+        existing != null &&
+        (existing.pc.connectionState === 'new' || existing.pc.connectionState === 'connecting' || existing.pc.connectionState === 'connected') &&
+        Date.now() - existing.createdAt < 10_000
+      ) {
+        // Ignore duplicate viewer-join fired while multi-broker signaling connects
+        return
+      }
       await this.createPeerForViewer(fromPeerId)
       return
     }
@@ -260,15 +271,24 @@ export class CinemaHostSession {
     if (entry == null) return
 
     if (msg.type === 'answer') {
+      if (msg.sessionId !== entry.sessionId) return
       try {
         const preset = STREAM_QUALITY_PRESETS[this.presetId]
         const tunedAnswer = tuneSdpForCinema(msg.sdp, preset)
-        await entry.pc.setRemoteDescription({ type: 'answer', sdp: tunedAnswer })
+        try {
+          await entry.pc.setRemoteDescription({ type: 'answer', sdp: tunedAnswer })
+        } catch {
+          await entry.pc.setRemoteDescription({ type: 'answer', sdp: msg.sdp })
+        }
         entry.remoteDescSet = true
         entry.restartingIce = false
 
         for (const candidate of entry.pendingIce.splice(0)) {
-          await entry.pc.addIceCandidate(candidate)
+          try {
+            await entry.pc.addIceCandidate(candidate)
+          } catch {
+            // Ignore incompatible/mDNS ICE candidate
+          }
         }
 
         if (entry.videoSender != null) {
@@ -281,6 +301,7 @@ export class CinemaHostSession {
         // Ignore stale answers during renegotiation
       }
     } else if (msg.type === 'ice') {
+      if (msg.sessionId !== entry.sessionId) return
       if (entry.remoteDescSet) {
         try {
           await entry.pc.addIceCandidate(msg.candidate)
@@ -306,6 +327,7 @@ export class CinemaHostSession {
       this.peers.delete(viewerId)
     }
 
+    const sessionId = crypto.randomUUID().slice(0, 12)
     const pc = new RTCPeerConnection({
       iceServers: getIceServers(this.customTurn),
       bundlePolicy: 'max-bundle',
@@ -339,6 +361,8 @@ export class CinemaHostSession {
 
     const entry: ViewerPeerEntry = {
       viewerId,
+      sessionId,
+      createdAt: Date.now(),
       pc,
       dc,
       videoSender,
@@ -372,7 +396,10 @@ export class CinemaHostSession {
 
     pc.addEventListener('icecandidate', (ev) => {
       if (ev.candidate != null && !this.closed) {
-        void this.signaling.send({ type: 'ice', candidate: ev.candidate.toJSON() }, viewerId)
+        void this.signaling.send(
+          { type: 'ice', sessionId: entry.sessionId, candidate: ev.candidate.toJSON() },
+          viewerId
+        )
       }
     })
 
@@ -404,14 +431,24 @@ export class CinemaHostSession {
     if (this.closed) return
     const preset = STREAM_QUALITY_PRESETS[this.presetId]
     const offer = await entry.pc.createOffer({ iceRestart })
-    const tunedSdp = tuneSdpForCinema(offer.sdp ?? '', preset)
+    const rawSdp = offer.sdp ?? ''
+    const tunedSdp = tuneSdpForCinema(rawSdp, preset)
 
-    await entry.pc.setLocalDescription({ type: 'offer', sdp: tunedSdp })
+    let effectiveSdp = tunedSdp
+    try {
+      await entry.pc.setLocalDescription({ type: 'offer', sdp: tunedSdp })
+    } catch {
+      effectiveSdp = rawSdp
+      await entry.pc.setLocalDescription(offer)
+    }
+
     await this.signaling.send(
       {
         type: 'offer',
-        sdp: tunedSdp,
-        presetId: this.presetId
+        sessionId: entry.sessionId,
+        sdp: effectiveSdp,
+        presetId: this.presetId,
+        ...(this.customTurn != null ? { turnConfig: this.customTurn } : {})
       },
       entry.viewerId
     )
@@ -529,6 +566,7 @@ export type ViewerConnectionPhase =
 
 export interface CinemaViewerCallbacks {
   onPhaseChange?: (phase: ViewerConnectionPhase) => void
+  onErrorDetail?: (detail: string | null) => void
   onStream?: (stream: MediaStream) => void
   onTelemetry?: (telemetry: StreamTelemetry) => void
   onCinemaEvent?: (event: CinemaChatEvent) => void
@@ -542,11 +580,13 @@ export class CinemaViewerSession {
   private pc: RTCPeerConnection | null = null
   private dc: RTCDataChannel | null = null
   private hostPeerId: string | null = null
+  private currentSessionId: string | null = null
   private pendingIce: RTCIceCandidateInit[] = []
   private remoteDescSet = false
   private remoteStream = new MediaStream()
   private jitterBufferMs: number
   private joinAnnounceTimer: ReturnType<typeof setInterval> | null = null
+  private iceWatchdogTimer: ReturnType<typeof setTimeout> | null = null
   private statsInterval: ReturnType<typeof setInterval> | null = null
   private lastVideoBytes = 0
   private lastAudioBytes = 0
@@ -574,7 +614,9 @@ export class CinemaViewerSession {
         if (this.closed) return
         if (status === 'connected' && this.pc == null) {
           this.callbacks.onPhaseChange?.('waiting-host')
-          this.startJoinAnnouncements()
+          if (this.joinAnnounceTimer == null) {
+            this.startJoinAnnouncements()
+          }
         } else if (status === 'connecting' && this.pc == null) {
           this.callbacks.onPhaseChange?.('connecting-signaling')
         }
@@ -627,6 +669,7 @@ export class CinemaViewerSession {
 
   reconnect (): void {
     this.cleanupPeer()
+    this.callbacks.onErrorDetail?.(null)
     this.callbacks.onPhaseChange?.('waiting-host')
     this.startJoinAnnouncements()
   }
@@ -635,6 +678,7 @@ export class CinemaViewerSession {
     if (this.closed) return
     this.closed = true
     this.stopJoinAnnouncements()
+    this.clearIceWatchdog()
 
     if (this.statsInterval != null) {
       clearInterval(this.statsInterval)
@@ -658,10 +702,10 @@ export class CinemaViewerSession {
     void this.signaling.send({ type: 'viewer-join' })
     this.joinAnnounceTimer = setInterval(() => {
       if (this.closed) return
-      if (this.pc == null || this.pc.connectionState === 'failed' || this.pc.connectionState === 'disconnected') {
+      if (this.pc == null || this.pc.connectionState === 'failed') {
         void this.signaling.send({ type: 'viewer-join' })
       }
-    }, 3000)
+    }, 6000)
   }
 
   private stopJoinAnnouncements (): void {
@@ -671,11 +715,20 @@ export class CinemaViewerSession {
     }
   }
 
+  private clearIceWatchdog (): void {
+    if (this.iceWatchdogTimer != null) {
+      clearTimeout(this.iceWatchdogTimer)
+      this.iceWatchdogTimer = null
+    }
+  }
+
   private cleanupPeer (): void {
+    this.clearIceWatchdog()
     this.dc?.close()
     this.dc = null
     this.pc?.close()
     this.pc = null
+    this.currentSessionId = null
     this.remoteDescSet = false
     this.pendingIce = []
     this.remoteStream = new MediaStream()
@@ -699,12 +752,16 @@ export class CinemaViewerSession {
     if (msg.type === 'offer') {
       this.hostPeerId = fromPeerId
       this.callbacks.onPresetLabel?.(msg.presetId)
-      const preset = STREAM_QUALITY_PRESETS[msg.presetId] ?? STREAM_QUALITY_PRESETS['cinema-1080p30']
+      const preset = STREAM_QUALITY_PRESETS[msg.presetId] ?? STREAM_QUALITY_PRESETS['smooth-720p60']
 
-      // Reuse existing PC on ICE restart / renegotiation from the same host
-      if (this.pc == null || this.pc.signalingState === 'closed') {
+      // Always create a fresh PC when receiving a brand-new Host sessionId
+      if (
+        this.pc == null ||
+        this.pc.signalingState === 'closed' ||
+        this.currentSessionId !== msg.sessionId
+      ) {
         this.callbacks.onPhaseChange?.('negotiating')
-        this.createPeerConnection(fromPeerId)
+        this.createPeerConnection(fromPeerId, msg.sessionId, msg.turnConfig)
       }
 
       if (this.pc == null) return
@@ -714,22 +771,44 @@ export class CinemaViewerSession {
         this.remoteDescSet = true
 
         for (const candidate of this.pendingIce.splice(0)) {
-          await this.pc.addIceCandidate(candidate)
+          try {
+            await this.pc.addIceCandidate(candidate)
+          } catch {
+            // Ignore incompatible/mDNS ICE candidate
+          }
         }
 
         const answer = await this.pc.createAnswer()
-        const tunedAnswerSdp = tuneSdpForCinema(answer.sdp ?? '', preset)
-        await this.pc.setLocalDescription({ type: 'answer', sdp: tunedAnswerSdp })
+        const rawAnswerSdp = answer.sdp ?? ''
+        const tunedAnswerSdp = tuneSdpForCinema(rawAnswerSdp, preset)
+
+        let effectiveAnswerSdp = tunedAnswerSdp
+        try {
+          await this.pc.setLocalDescription({ type: 'answer', sdp: tunedAnswerSdp })
+        } catch {
+          // Safari/Firefox strict SDP fallback: use unmodified answer
+          effectiveAnswerSdp = rawAnswerSdp
+          await this.pc.setLocalDescription(answer)
+        }
+
         applyReceiverJitterBuffer(this.pc, this.jitterBufferMs)
 
-        await this.signaling.send({ type: 'answer', sdp: tunedAnswerSdp }, fromPeerId)
-      } catch {
+        await this.signaling.send(
+          { type: 'answer', sessionId: msg.sessionId, sdp: effectiveAnswerSdp },
+          fromPeerId
+        )
+      } catch (err) {
+        const reason = err instanceof Error ? err.message : 'Error de negociación WebRTC'
+        this.callbacks.onErrorDetail?.(reason)
         this.callbacks.onPhaseChange?.('error')
       }
       return
     }
 
     if (msg.type === 'ice' && this.pc != null) {
+      if (this.currentSessionId != null && msg.sessionId !== this.currentSessionId) {
+        return
+      }
       if (this.remoteDescSet) {
         try {
           await this.pc.addIceCandidate(msg.candidate)
@@ -742,20 +821,39 @@ export class CinemaViewerSession {
     }
   }
 
-  private createPeerConnection (hostId: string): void {
+  private createPeerConnection (
+    hostId: string,
+    sessionId: string,
+    hostTurn?: CustomTurnConfig | null
+  ): void {
     this.cleanupPeer()
+    this.currentSessionId = sessionId
 
+    const effectiveTurn = this.customTurn ?? hostTurn ?? null
     const pc = new RTCPeerConnection({
-      iceServers: getIceServers(this.customTurn),
+      iceServers: getIceServers(effectiveTurn),
       bundlePolicy: 'max-bundle',
       rtcpMuxPolicy: 'require'
     })
 
     this.pc = pc
 
+    // Warn clearly if P2P ICE is blocked by strict ISP CGNAT after 15 seconds
+    this.iceWatchdogTimer = setTimeout(() => {
+      if (this.closed || this.pc !== pc) return
+      if (pc.connectionState !== 'connected') {
+        this.callbacks.onErrorDetail?.(
+          'La conexión P2P directa está tardando (posible CGNAT entre operadoras). Si no conecta, configura un servidor TURN gratuito en el panel del anfitrión.'
+        )
+      }
+    }, 15_000)
+
     pc.addEventListener('icecandidate', (ev) => {
-      if (ev.candidate != null && !this.closed) {
-        void this.signaling.send({ type: 'ice', candidate: ev.candidate.toJSON() }, hostId)
+      if (ev.candidate != null && !this.closed && this.currentSessionId === sessionId) {
+        void this.signaling.send(
+          { type: 'ice', sessionId, candidate: ev.candidate.toJSON() },
+          hostId
+        )
       }
     })
 
@@ -786,14 +884,19 @@ export class CinemaViewerSession {
     })
 
     pc.addEventListener('connectionstatechange', () => {
-      if (this.closed) return
+      if (this.closed || this.pc !== pc) return
       if (pc.connectionState === 'connected') {
         this.stopJoinAnnouncements()
+        this.clearIceWatchdog()
+        this.callbacks.onErrorDetail?.(null)
         applyReceiverJitterBuffer(pc, this.jitterBufferMs)
         this.callbacks.onPhaseChange?.('live')
       } else if (pc.connectionState === 'disconnected') {
         this.callbacks.onPhaseChange?.('reconnecting')
       } else if (pc.connectionState === 'failed') {
+        this.callbacks.onErrorDetail?.(
+          'Conexión P2P bloqueada por NAT/Firewall de la red. Reintentando... (si persiste, agrega un servidor TURN gratuito en el panel del anfitrión).'
+        )
         this.callbacks.onPhaseChange?.('reconnecting')
         this.startJoinAnnouncements()
       }

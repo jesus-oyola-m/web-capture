@@ -49,7 +49,7 @@ export const STREAM_QUALITY_PRESETS: Record<StreamQualityPresetId, StreamQuality
     minBitrateKbps: 2000,
     maxBitrateKbps: 8500,
     maxFramerate: 60,
-    degradationPreference: 'maintain-framerate',
+    degradationPreference: 'balanced',
     audioBitrate: 256_000
   },
   'ultra-1080p60': {
@@ -172,7 +172,7 @@ export const applyCodecPreferences = (
   }
 
   const priorityList = orderMap[preferred]
-  const prioritized = capabilities.codecs.toSorted((a, b) => {
+  const compareCodecs = (a: RTCRtpCodecCapability, b: RTCRtpCodecCapability): number => {
     const aMime = a.mimeType.toLowerCase()
     const bMime = b.mimeType.toLowerCase()
     const aIdx = priorityList.indexOf(aMime)
@@ -188,7 +188,11 @@ export const applyCodecPreferences = (
       return aHigh - bHigh
     }
     return 0
-  })
+  }
+
+  const prioritized = typeof capabilities.codecs.toSorted === 'function'
+    ? capabilities.codecs.toSorted(compareCodecs)
+    : [...capabilities.codecs].sort(compareCodecs)
 
   try {
     transceiver.setCodecPreferences(prioritized)
