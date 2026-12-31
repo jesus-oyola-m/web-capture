@@ -44,7 +44,7 @@ const WatchLivePage = () => {
   const [phase, setPhase] = useState<ViewerConnectionPhase>('connecting-signaling')
   const [errorDetail, setErrorDetail] = useState<string | null>(null)
   const [telemetry, setTelemetry] = useState<StreamTelemetry | null>(null)
-  const [presetId, setPresetId] = useState<StreamQualityPresetId>('smooth-720p60')
+  const [presetId, setPresetId] = useState<StreamQualityPresetId>('mobile-600p')
   const [needsAudioUnlock, setNeedsAudioUnlock] = useState(false)
   const [isMuted, setIsMuted] = useState(false)
   const [volume, setVolume] = useState(1)

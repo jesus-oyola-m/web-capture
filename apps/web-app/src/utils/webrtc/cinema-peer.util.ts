@@ -4,6 +4,7 @@ import {
   applyCodecPreferences,
   applyReceiverJitterBuffer,
   applySenderEncodingPreset,
+  applyTrackCapturePreset,
   extractRelayIceServers,
   fetchManagedTurnServers,
   resolveIceServers,
@@ -76,6 +77,7 @@ interface ViewerPeerEntry {
   lastBytesSent: number
   lastAudioBytesSent: number
   lastStatsTs: number
+  lastSourceHeight: number
   restartingIce: boolean
   viewerTelemetry: StreamTelemetry | null
   hostTelemetry: StreamTelemetry | null
@@ -153,6 +155,7 @@ export class CinemaHostSession {
   start (): void {
     this.closed = false
     void fetchManagedTurnServers()
+    void applyTrackCapturePreset(this.stream.getVideoTracks()[0], STREAM_QUALITY_PRESETS[this.presetId])
     this.signaling.connect()
     this.statsInterval = setInterval(() => {
       void this.collectStats()
@@ -163,8 +166,11 @@ export class CinemaHostSession {
     this.presetId = presetId
     const preset = STREAM_QUALITY_PRESETS[presetId]
 
+    await applyTrackCapturePreset(this.stream.getVideoTracks()[0], preset)
+
     for (const entry of this.peers.values()) {
       if (entry.videoSender != null) {
+        entry.lastSourceHeight = entry.videoSender.track?.getSettings().height ?? entry.lastSourceHeight
         await applySenderEncodingPreset(entry.videoSender, preset)
       }
       if (entry.audioSender != null) {
@@ -185,9 +191,12 @@ export class CinemaHostSession {
     const newAudioTrack = newStream.getAudioTracks()[0] ?? null
     const preset = STREAM_QUALITY_PRESETS[this.presetId]
 
+    await applyTrackCapturePreset(newVideoTrack, preset)
+
     for (const entry of this.peers.values()) {
       if (entry.videoSender != null && newVideoTrack != null) {
         await entry.videoSender.replaceTrack(newVideoTrack)
+        entry.lastSourceHeight = newVideoTrack.getSettings().height ?? 0
         await applySenderEncodingPreset(entry.videoSender, preset)
       }
       if (entry.audioSender != null) {
@@ -392,6 +401,7 @@ export class CinemaHostSession {
         lastBytesSent: 0,
         lastAudioBytesSent: 0,
         lastStatsTs: 0,
+        lastSourceHeight: videoTrack?.getSettings().height ?? 0,
         restartingIce: false,
         viewerTelemetry: null,
         hostTelemetry: null
@@ -494,6 +504,14 @@ export class CinemaHostSession {
 
     for (const entry of this.peers.values()) {
       if (entry.pc.connectionState !== 'connected') continue
+
+      const currentSourceHeight = entry.videoSender?.track?.getSettings().height ?? 0
+      if (currentSourceHeight > 0 && currentSourceHeight !== entry.lastSourceHeight) {
+        entry.lastSourceHeight = currentSourceHeight
+        if (entry.videoSender != null) {
+          void applySenderEncodingPreset(entry.videoSender, STREAM_QUALITY_PRESETS[this.presetId])
+        }
+      }
 
       try {
         const stats = await entry.pc.getStats()
@@ -777,7 +795,7 @@ export class CinemaViewerSession {
     if (msg.type === 'offer') {
       this.hostPeerId = fromPeerId
       this.callbacks.onPresetLabel?.(msg.presetId)
-      const preset = STREAM_QUALITY_PRESETS[msg.presetId] ?? STREAM_QUALITY_PRESETS['smooth-720p60']
+      const preset = STREAM_QUALITY_PRESETS[msg.presetId] ?? STREAM_QUALITY_PRESETS['mobile-600p']
 
       // Always create a fresh PC when receiving a brand-new Host sessionId
       if (

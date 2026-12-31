@@ -1,10 +1,10 @@
 import { getEnv } from '@/services/others'
 
 export type StreamQualityPresetId =
-  | 'cinema-1080p30'
+  | 'mobile-600p'
   | 'smooth-720p60'
-  | 'ultra-1080p60'
-  | 'smooth-720p30'
+  | 'lite-540p'
+  | 'cinema-1080p30'
 
 export type PreferredVideoCodec = 'auto' | 'h264' | 'vp9' | 'av1'
 
@@ -24,61 +24,61 @@ export interface StreamQualityPreset {
 }
 
 export const STREAM_QUALITY_PRESETS: Record<StreamQualityPresetId, StreamQualityPreset> = {
-  'cinema-1080p30': {
-    id: 'cinema-1080p30',
-    label: 'HD 1080p · 30fps (Nítido y fluido)',
-    shortLabel: 'HD 1080p30',
-    description: '1080p real y fluido a 30fps (hasta 10 Mbps, ideal para laptop/TV)',
-    targetHeight: 1080,
-    maxBitrate: 10_000_000,
-    startBitrateKbps: 5000,
-    minBitrateKbps: 2500,
-    maxBitrateKbps: 12_000,
-    maxFramerate: 30,
+  'mobile-600p': {
+    id: 'mobile-600p',
+    label: '600p Móvil Fluido · 60fps (3.8 Mbps · Recomendado)',
+    shortLabel: '600p Móvil',
+    description: 'Punto exacto para celular: 1066×600 nítido, FPS altos y constantes sin tirones y ligero para larga distancia',
+    targetHeight: 600,
+    maxBitrate: 3_800_000,
+    startBitrateKbps: 2600,
+    minBitrateKbps: 1400,
+    maxBitrateKbps: 4200,
+    maxFramerate: 60,
     degradationPreference: 'balanced',
-    audioBitrate: 256_000
+    audioBitrate: 192_000
   },
   'smooth-720p60': {
     id: 'smooth-720p60',
-    label: '720p · 60fps (Ultra fluido · Celular)',
-    shortLabel: '720p 60fps',
-    description: 'Súper fluido a 60fps y súper nítido en celular (hasta 7.5 Mbps, cero lag)',
+    label: '720p HD Fluido · 60fps (5.0 Mbps)',
+    shortLabel: '720p HD',
+    description: '1280×720 súper nítido y fluido en celular o laptop con buen Wi-Fi (hasta 5.0 Mbps)',
     targetHeight: 720,
-    maxBitrate: 7_500_000,
-    startBitrateKbps: 4000,
-    minBitrateKbps: 2000,
-    maxBitrateKbps: 8500,
+    maxBitrate: 5_000_000,
+    startBitrateKbps: 3200,
+    minBitrateKbps: 1600,
+    maxBitrateKbps: 5500,
     maxFramerate: 60,
     degradationPreference: 'balanced',
-    audioBitrate: 256_000
-  },
-  'ultra-1080p60': {
-    id: 'ultra-1080p60',
-    label: 'Ultra 1080p · 60fps (15 Mbps)',
-    shortLabel: 'Ultra 1080p60',
-    description: 'Máxima resolución y 60fps si ambos tienen buena conexión y PC rápida',
-    targetHeight: 1080,
-    maxBitrate: 15_000_000,
-    startBitrateKbps: 7000,
-    minBitrateKbps: 3500,
-    maxBitrateKbps: 18_000,
-    maxFramerate: 60,
-    degradationPreference: 'balanced',
-    audioBitrate: 256_000
-  },
-  'smooth-720p30': {
-    id: 'smooth-720p30',
-    label: '720p · 30fps (Estable / Datos)',
-    shortLabel: '720p 30fps',
-    description: 'Fluido y limpio incluso en Wi-Fi débil o datos móviles (4.5 Mbps)',
-    targetHeight: 720,
-    maxBitrate: 4_500_000,
-    startBitrateKbps: 2500,
-    minBitrateKbps: 1500,
-    maxBitrateKbps: 5000,
-    maxFramerate: 30,
-    degradationPreference: 'maintain-framerate',
     audioBitrate: 192_000
+  },
+  'lite-540p': {
+    id: 'lite-540p',
+    label: '540p Ultra Fluido / 4G · 60fps (2.8 Mbps)',
+    shortLabel: '540p 4G',
+    description: 'Máximos FPS constantes y consumo mínimo para datos 4G o Wi-Fi débil (960×540)',
+    targetHeight: 540,
+    maxBitrate: 2_800_000,
+    startBitrateKbps: 1800,
+    minBitrateKbps: 900,
+    maxBitrateKbps: 3200,
+    maxFramerate: 60,
+    degradationPreference: 'balanced',
+    audioBitrate: 160_000
+  },
+  'cinema-1080p30': {
+    id: 'cinema-1080p30',
+    label: 'Full HD 1080p · Laptop/TV (7.0 Mbps)',
+    shortLabel: 'Full HD 1080p',
+    description: '1080p real para ver en pantalla grande o laptop con conexión rápida (hasta 7.0 Mbps)',
+    targetHeight: 1080,
+    maxBitrate: 7_000_000,
+    startBitrateKbps: 4000,
+    minBitrateKbps: 2200,
+    maxBitrateKbps: 8000,
+    maxFramerate: 60,
+    degradationPreference: 'balanced',
+    audioBitrate: 256_000
   }
 }
 
@@ -497,10 +497,32 @@ export const tuneSdpForCinema = (sdp: string, preset: StreamQualityPreset): stri
 }
 
 export const computeScaleFactor = (sourceHeight: number | undefined, targetHeight: number): number => {
-  if (sourceHeight == null || sourceHeight <= targetHeight * 1.05) {
+  if (sourceHeight == null || sourceHeight <= targetHeight * 1.02) {
     return 1
   }
   return Number((sourceHeight / targetHeight).toFixed(3))
+}
+
+export const applyTrackCapturePreset = async (
+  track: MediaStreamTrack | null | undefined,
+  preset: StreamQualityPreset
+): Promise<void> => {
+  if (track == null || track.readyState !== 'live' || typeof track.applyConstraints !== 'function') {
+    return
+  }
+
+  const targetHeight = preset.targetHeight
+  const targetWidth = Math.round((targetHeight * 16) / 9)
+
+  try {
+    await track.applyConstraints({
+      width: { ideal: targetWidth, max: Math.max(targetWidth, 1920) },
+      height: { ideal: targetHeight, max: Math.max(targetHeight, 1080) },
+      frameRate: { ideal: preset.maxFramerate, max: 60 }
+    })
+  } catch {
+    // Fallback gracefully to RTP scaleResolutionDownBy if browser restricts constraints
+  }
 }
 
 export const applySenderEncodingPreset = async (

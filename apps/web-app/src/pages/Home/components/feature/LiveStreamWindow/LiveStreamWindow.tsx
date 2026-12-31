@@ -32,12 +32,16 @@ interface LiveStreamWindowProps {
   windowData: LiveStreamWindowData
 }
 
-const getCinemaDisplayConstraints = (): DisplayMediaStreamOptions => {
+const getCinemaDisplayConstraints = (presetId: StreamQualityPresetId): DisplayMediaStreamOptions => {
+  const preset = STREAM_QUALITY_PRESETS[presetId]
+  const targetHeight = preset.targetHeight
+  const targetWidth = Math.round((targetHeight * 16) / 9)
+
   return {
     video: {
-      width: { ideal: 1920, max: 2560 },
-      height: { ideal: 1080, max: 1440 },
-      frameRate: { ideal: 60, max: 60 },
+      width: { ideal: targetWidth, max: Math.max(targetWidth, 1920) },
+      height: { ideal: targetHeight, max: Math.max(targetHeight, 1080) },
+      frameRate: { ideal: preset.maxFramerate, max: 60 },
       displaySurface: 'browser'
     },
     audio: {
@@ -57,7 +61,7 @@ const getCinemaDisplayConstraints = (): DisplayMediaStreamOptions => {
 export const LiveStreamWindow: React.FC<LiveStreamWindowProps> = ({ windowData }) => {
   const [isLive, setIsLive] = useState(false)
   const [isStarting, setIsStarting] = useState(false)
-  const [presetId, setPresetId] = useState<StreamQualityPresetId>('smooth-720p60')
+  const [presetId, setPresetId] = useState<StreamQualityPresetId>('mobile-600p')
   const [preferredCodec, setPreferredCodec] = useState<PreferredVideoCodec>('auto')
   const [shareUrl, setShareUrl] = useState('')
   const [hasAudioTrack, setHasAudioTrack] = useState(true)
@@ -131,7 +135,7 @@ export const LiveStreamWindow: React.FC<LiveStreamWindowProps> = ({ windowData }
     setIsStarting(true)
 
     try {
-      const stream = await navigator.mediaDevices.getDisplayMedia(getCinemaDisplayConstraints())
+      const stream = await navigator.mediaDevices.getDisplayMedia(getCinemaDisplayConstraints(presetId))
       const videoTrack = stream.getVideoTracks()[0]
       if (videoTrack == null) {
         throw new Error('No se capturó pista de video')
@@ -209,7 +213,7 @@ export const LiveStreamWindow: React.FC<LiveStreamWindowProps> = ({ windowData }
   const handleSwapScreen = async () => {
     if (!isLive || sessionRef.current == null) return
     try {
-      const newStream = await navigator.mediaDevices.getDisplayMedia(getCinemaDisplayConstraints())
+      const newStream = await navigator.mediaDevices.getDisplayMedia(getCinemaDisplayConstraints(presetId))
       const oldStream = streamRef.current
       streamRef.current = newStream
       setHasAudioTrack(newStream.getAudioTracks().length > 0)
@@ -595,7 +599,7 @@ export const LiveStreamWindow: React.FC<LiveStreamWindowProps> = ({ windowData }
               <ul className='mt-2 list-disc pl-4 space-y-1.5 text-[0.72rem] leading-relaxed'>
                 <li><b>Pestaña del navegador</b> ofrece el mejor audio estéreo: elige la pestaña deseada y activa <i>&ldquo;Compartir audio de pestaña&rdquo;</i>.</li>
                 <li>Si una ventana o reproductor aparece en <b>pantalla negra</b> al capturarlo, desactiva la <i>Aceleración de gráficos / hardware</i> en ajustes del navegador.</li>
-                <li>Usa <b>HD 1080p30</b> para contenido de video (a 30fps cada fotograma recibe el doble de nitidez que a 60fps).</li>
+                <li><b>600p Móvil Fluido</b> es el punto exacto para celular (nítido + FPS altos constantes). En 4G débil baja a <b>540p 4G</b>; en laptop/TV sube a <b>720p HD</b> o <b>1080p</b>.</li>
               </ul>
             </details>
 
